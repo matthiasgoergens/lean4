@@ -439,9 +439,22 @@ public:
         }
     }
 
+    /** \brief Add datatypes as axioms in a new environment.
+     * This environment is used to check the constructors, which at the time of getting checked shouldn't have the information that these types are inductive. */
+    void declare_inductive_types_as_axioms() {
+        for (inductive_type const & ind_type : m_ind_types) {
+            name const & n = ind_type.get_name();
+            m_env.check_name(n);
+            m_env.add_core(constant_info(axiom_val(n, m_lparams, ind_type.get_type(), m_is_unsafe)));
+        }
+    }
+
     /** \brief Check whether the constructor declarations are type correct, parameters are in the expected positions,
         constructor fields are in acceptable universe levels, positivity constraints, and returns the expected result. */
     void check_constructors() {
+        // Constructors need to be checked in an environment containing the inductive types but in which said types are not known to be inductive. See issue #16649
+        flet<environment> save_env(m_env, m_env);
+        declare_inductive_types_as_axioms();
         for (size_t idx = 0; idx < m_ind_types.size(); idx++) {
             inductive_type const & ind_type = m_ind_types[idx];
             name_set found_cnstrs;
@@ -864,8 +877,8 @@ public:
     environment operator()() {
         m_env.check_duplicated_univ_params(m_lparams);
         check_inductive_types();
-        declare_inductive_types();
         check_constructors();
+        declare_inductive_types();
         declare_constructors();
         init_elim_level();
         init_K_target();
@@ -1296,6 +1309,20 @@ environment environment::add_inductive(declaration const & d) const {
                                                          ind_val.get_nparams(), ind_val.get_nindices(),
                                                          all_ind_names, ind_val.get_cnstrs(), ind_val.get_nnested(),
                                                          ind_val.is_rec(), ind_val.is_unsafe(), ind_val.is_reflexive())));
+        }
+        /* Type check the nested inductive applications `I Ds` that were replaced by auxiliary types.
+           The parametric arguments `Ds` do not appear in the auxiliary declaration, so they would
+           otherwise escape type checking. We check them at the end, using `new_env`, to avoid
+           type checking terms in an environment containing auxiliary declarations. */
+        {
+            type_checker tc(new_env, res.m_params_lctx, diag.get(), inductive_decl(d).is_unsafe() ? definition_safety::unsafe : definition_safety::safe);
+            res.m_aux2nested.for_each([&](name const &, expr const & nested) {
+                    tc.check(nested, inductive_decl(d).get_lparams());
+                });
+        }
+        for (inductive_type const & ind_type : ind_d.get_types()) {
+            constant_info ind_info = aux_env.get(ind_type.get_name());
+            inductive_val ind_val  = ind_info.to_inductive_val();
             for (name const & cnstr_name : ind_val.get_cnstrs()) {
                 constant_info   cnstr_info = aux_env.get(cnstr_name);
                 constructor_val cnstr_val  = cnstr_info.to_constructor_val();
@@ -1309,16 +1336,6 @@ environment environment::add_inductive(declaration const & d) const {
         }
         for (name const & aux_rec : aux_rec_names) {
             process_rec(aux_rec);
-        }
-        /* Type check the nested inductive applications `I Ds` that were replaced by auxiliary types.
-           The parametric arguments `Ds` do not appear in the auxiliary declaration, so they would
-           otherwise escape type checking. We check them at the end, using `new_env`, to avoid
-           type checking terms in an environment containing auxiliary declarations. */
-        {
-            type_checker tc(new_env, res.m_params_lctx, diag.get(), inductive_decl(d).is_unsafe() ? definition_safety::unsafe : definition_safety::safe);
-            res.m_aux2nested.for_each([&](name const &, expr const & nested) {
-                    tc.check(nested, inductive_decl(d).get_lparams());
-                });
         }
         /* Re-check everything `restore_nested` rewrote: the constructor types, and the recursor
            types and computation rules. The rewritten terms are not otherwise checked in `new_env`.

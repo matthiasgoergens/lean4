@@ -1,6 +1,6 @@
 // Lean compiler output
 // Module: Lean.Meta.Tactic.BVDecide.Counterexample
-// Imports: import Lean.Meta.Tactic.BVDecide.Reflect.SatAtBVLogical import Std.Tactic.BVDecide.EPR.BitVec import Std.Tactic.BVDecide.Normalize.Prop public import Lean.Meta.Tactic.BVDecide.Normalize.Enums public import Std.Tactic.BVDecide.Bitblast.BVExpr.Basic public import Std.Sat.AIG.Basic
+// Imports: import Lean.Meta.Tactic.BVDecide.Reflect.SatAtBVLogical import Std.Tactic.BVDecide.EPR.BitVec import Std.Tactic.BVDecide.Normalize.Prop public import Lean.Meta.Tactic.BVDecide.Normalize.Enums public import Std.Tactic.BVDecide.Bitblast.BVExpr.Basic public import Std.Internal.Sat.AIG.Basic
 #include <lean/lean.h>
 #if defined(__clang__)
 #pragma clang diagnostic ignored "-Wunused-parameter"
@@ -1878,9 +1878,9 @@ goto v___jp_338_;
 v___jp_327_:
 {
 lean_object* v___x_331_; lean_object* v___x_333_; 
-v___x_331_ = lean_nat_add(v___y_329_, v___y_330_);
+v___x_331_ = lean_nat_add(v___y_328_, v___y_330_);
 lean_dec(v___y_330_);
-lean_dec(v___y_329_);
+lean_dec(v___y_328_);
 if (v_isShared_324_ == 0)
 {
 lean_ctor_set(v___x_323_, 4, v_r_301_);
@@ -1909,7 +1909,7 @@ lean_object* v___x_335_;
 if (v_isShared_312_ == 0)
 {
 lean_ctor_set(v___x_311_, 4, v___x_333_);
-lean_ctor_set(v___x_311_, 3, v___y_328_);
+lean_ctor_set(v___x_311_, 3, v___y_329_);
 lean_ctor_set(v___x_311_, 2, v_v_315_);
 lean_ctor_set(v___x_311_, 1, v_k_314_);
 lean_ctor_set(v___x_311_, 0, v___x_326_);
@@ -1923,7 +1923,7 @@ v_reuseFailAlloc_336_ = lean_alloc_ctor(0, 5, 0);
 lean_ctor_set(v_reuseFailAlloc_336_, 0, v___x_326_);
 lean_ctor_set(v_reuseFailAlloc_336_, 1, v_k_314_);
 lean_ctor_set(v_reuseFailAlloc_336_, 2, v_v_315_);
-lean_ctor_set(v_reuseFailAlloc_336_, 3, v___y_328_);
+lean_ctor_set(v_reuseFailAlloc_336_, 3, v___y_329_);
 lean_ctor_set(v_reuseFailAlloc_336_, 4, v___x_333_);
 v___x_335_ = v_reuseFailAlloc_336_;
 goto v_reusejp_334_;
@@ -1968,8 +1968,8 @@ if (lean_obj_tag(v_r_317_) == 0)
 lean_object* v_size_344_; 
 v_size_344_ = lean_ctor_get(v_r_317_, 0);
 lean_inc(v_size_344_);
-v___y_328_ = v___x_342_;
-v___y_329_ = v___x_343_;
+v___y_328_ = v___x_343_;
+v___y_329_ = v___x_342_;
 v___y_330_ = v_size_344_;
 goto v___jp_327_;
 }
@@ -1977,8 +1977,8 @@ else
 {
 lean_object* v___x_345_; 
 v___x_345_ = lean_unsigned_to_nat(0u);
-v___y_328_ = v___x_342_;
-v___y_329_ = v___x_343_;
+v___y_328_ = v___x_343_;
+v___y_329_ = v___x_342_;
 v___y_330_ = v___x_345_;
 goto v___jp_327_;
 }
@@ -12504,7 +12504,7 @@ lean_object* runtime_initialize_Std_Tactic_BVDecide_EPR_BitVec(uint8_t builtin);
 lean_object* runtime_initialize_Std_Tactic_BVDecide_Normalize_Prop(uint8_t builtin);
 lean_object* runtime_initialize_Lean_Meta_Tactic_BVDecide_Normalize_Enums(uint8_t builtin);
 lean_object* runtime_initialize_Std_Tactic_BVDecide_Bitblast_BVExpr_Basic(uint8_t builtin);
-lean_object* runtime_initialize_Std_Sat_AIG_Basic(uint8_t builtin);
+lean_object* runtime_initialize_Std_Internal_Sat_AIG_Basic(uint8_t builtin);
 void lean_initialize_runtime_module();
 static bool _G_runtime_initialized = false;
 LEAN_EXPORT lean_object* runtime_initialize_Lean_Meta_Tactic_BVDecide_Counterexample(uint8_t builtin) {
@@ -12527,7 +12527,7 @@ lean_dec_ref(res);
 res = runtime_initialize_Std_Tactic_BVDecide_Bitblast_BVExpr_Basic(builtin);
 if (lean_io_result_is_error(res)) return res;
 lean_dec_ref(res);
-res = runtime_initialize_Std_Sat_AIG_Basic(builtin);
+res = runtime_initialize_Std_Internal_Sat_AIG_Basic(builtin);
 if (lean_io_result_is_error(res)) return res;
 lean_dec_ref(res);
 return lean_io_result_mk_ok(lean_box(0));
@@ -12544,7 +12544,7 @@ lean_object* initialize_Std_Tactic_BVDecide_EPR_BitVec(uint8_t builtin);
 lean_object* initialize_Std_Tactic_BVDecide_Normalize_Prop(uint8_t builtin);
 lean_object* initialize_Lean_Meta_Tactic_BVDecide_Normalize_Enums(uint8_t builtin);
 lean_object* initialize_Std_Tactic_BVDecide_Bitblast_BVExpr_Basic(uint8_t builtin);
-lean_object* initialize_Std_Sat_AIG_Basic(uint8_t builtin);
+lean_object* initialize_Std_Internal_Sat_AIG_Basic(uint8_t builtin);
 static bool _G_initialized = false;
 LEAN_EXPORT lean_object* initialize_Lean_Meta_Tactic_BVDecide_Counterexample(uint8_t builtin) {
 lean_object * res;
@@ -12565,7 +12565,7 @@ lean_dec_ref(res);
 res = initialize_Std_Tactic_BVDecide_Bitblast_BVExpr_Basic(builtin);
 if (lean_io_result_is_error(res)) return res;
 lean_dec_ref(res);
-res = initialize_Std_Sat_AIG_Basic(builtin);
+res = initialize_Std_Internal_Sat_AIG_Basic(builtin);
 if (lean_io_result_is_error(res)) return res;
 lean_dec_ref(res);
 res = runtime_initialize_Lean_Meta_Tactic_BVDecide_Counterexample(builtin);
