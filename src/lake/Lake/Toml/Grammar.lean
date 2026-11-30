@@ -395,7 +395,7 @@ def decimalFn (startPos : String.Pos.Raw) : ParserFn := fun c s =>
 
 def decNumeralAuxFn (startPos : String.Pos.Raw) : ParserFn := fun c s =>
   if h : c.atEnd s.pos then
-    s.mkEOIError ["decimal integer", "float", "date-time"]
+    pushLit `Lake.Toml.decInt startPos skipFn c s
   else -- `NN`
     let curr := c.get' s.pos h
     let nextPos := c.next' s.pos h
