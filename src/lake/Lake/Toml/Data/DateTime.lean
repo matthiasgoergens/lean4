@@ -41,7 +41,15 @@ public structure Time where
   hour : Nat
   minute : Nat
   second : Nat
+  /--
+  The number of digits of the fraction of a second as written, so the fraction is
+  `fracMantissa / 10 ^ fracExponent`. The default `0` means there is no fraction.
+  -/
   fracExponent : Nat := 0
+  /--
+  The digits of the fraction of a second as a number, so the fraction is
+  `fracMantissa / 10 ^ fracExponent`. Leading zeros are only kept through `fracExponent`.
+  -/
   fracMantissa : Nat := 0
   deriving Inhabited, DecidableEq
 
@@ -71,7 +79,7 @@ public def ofString? (t : String) : Option Time := do
     match s.split '.' |>.toList with
     | [s,f] =>
       let time ← ofValid? (← h.toNat?) (← m.toNat?) (← s.toNat?)
-      return {time with fracExponent := f.positions.length-1, fracMantissa := ← f.toNat?}
+      return {time with fracExponent := f.positions.length, fracMantissa := ← f.toNat?}
     | [s] =>
       ofValid? (← h.toNat?) (← m.toNat?) (← s.toNat?)
     | _ => none
