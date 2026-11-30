@@ -472,9 +472,19 @@ public def numeralFn : ParserFn := atomicFn fun c s =>
           pushLit `Lake.Toml.hexNum startPos skipFn c s
         else if curr.isDigit then
           let s := s.next' c s.pos h
-          let s := (chFn ':' >> timeAuxFn false) c s
-          if s.hasError then s else
-          pushLit `Lake.Toml.dateTime startPos skipFn c s
+          if h : c.atEnd s.pos then
+            s.mkEOIError ["':'", "digit"]
+          else
+            let curr := c.get' s.pos h
+            if curr == ':' then -- `0H:`
+              let s := (chFn ':' >> timeAuxFn false) c s
+              if s.hasError then s else
+              pushLit `Lake.Toml.dateTime startPos skipFn c s
+            else -- `0YYY-`
+              let s := (digitFn ["':'", "digit"] >> digitFn >>
+                chFn '-' >> dateTimeAuxFn) c s
+              if s.hasError then s else
+              pushLit `Lake.Toml.dateTime startPos skipFn c s
         else
           decNumberTailAuxFn startPos curr (c.next' s.pos h) c s
     else if curr.isDigit then
