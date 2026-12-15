@@ -1207,4 +1207,109 @@ public def emitCForDecls (modName : Name) (decls : Array Name) : CoreM String :=
 public def emitC (modName : Name) : CoreM String := do
   emitCForDecls modName (← getLocalImpureDecls)
 
+/-!
+## C headers
+
+`emitH` produces the C interface of a module: prototypes for its own `@[export]` functions, its
+own `@[extern]` declarations with a plain C name, and its initializers.  C code that includes the
+header gets an error from the C compiler when its definition of an `@[extern]` function, or its
+call of an `@[export]` function, does not match the arity and scalar types Lean uses.
+
+The header leaves out everything else, in particular the module's imports, so that it only
+changes when the module's C interface does.
+-/
+
+/--
+The name under which `name` is part of the module's C interface, if it is: the name of an
+`@[export]`, or the name of an `@[extern]` that is implemented by a plain C function.
+-/
+def getHeaderCName? (env : Environment) (name : Name) : Option String :=
+  match getExportNameFor? env name with
+  | some (.str .anonymous s) => some s
+  | _ => getExternNameFor env `c name
+
+/--
+The C type of a parameter in a header.  Object parameters use the typedefs from `lean.h` that
+document whether the callee takes ownership; C does not check them, as they are all
+`lean_object *`.
+-/
+def headerParamCType (p : Param .impure) : String :=
+  if p.type.isScalar then p.type.toCType
+  else if p.borrow then "b_lean_obj_arg"
+  else "lean_obj_arg"
+
+/--
+Emits the header declaration of `sig` under the C name `cName`.  This follows `emitFnDeclAux`,
+but spells out ownership, prints `(void)` instead of `()` so that C checks the arity of functions
+without parameters, and drops `LEAN_EXPORT`, which is only needed on the definition.
+-/
+def emitHeaderDecl (sig : Signature .impure) (cName : String) : EmitM Unit := do
+  let env ← getEnv
+  if sig.params.isEmpty then
+    let const := if isSimpleGroundDecl env sig.name then "const " else ""
+    emitLn s!"extern {const}{sig.type.toCType} {cName};"
+  else
+    let ps := paramsWithoutVoid sig.params
+    let ps := if isExternC env sig.name then paramsWithoutErased ps else ps
+    let resType := if sig.type.isScalar then sig.type.toCType else "lean_obj_res"
+    let params := if ps.isEmpty then "void" else ", ".intercalate (ps.map headerParamCType).toList
+    emitLn s!"{resType} {cName}({params});"
+
+def emitHeader : EmitM Unit := do
+  let env ← getEnv
+  let modName ← getModName
+  let guard := s!"LEAN_{mkModuleInitializationStem modName env.getModulePackage?}_H"
+  emitLns [
+    "// Lean compiler output: C interface",
+    s!"// Module: {modName}",
+    s!"#ifndef {guard}",
+    s!"#define {guard}",
+    "#include <lean/lean.h>",
+    "#ifdef __cplusplus",
+    "extern \"C\" {",
+    "#endif"
+  ]
+  -- The signatures of the current module, including those of `@[extern]` declarations that
+  -- `leanir` has only as signatures.  Sorting by C name makes the output independent of the
+  -- order of the declarations and of which process compiled them.
+  let sigs := impureSigExt.getState env |>.foldl (init := #[]) fun sigs _ sig =>
+    match getHeaderCName? env sig.name with
+    | some cName => sigs.push (cName, sig)
+    | none => sigs
+  for (cName, sig) in sigs.qsort (·.1 < ·.1) do
+    emitHeaderDecl sig cName
+  let phases := if env.header.isModule then [IRPhases.runtime, .comptime, .all] else [.all]
+  for phases in phases do
+    emitLn s!"lean_obj_res {← getModInitFn phases}(uint8_t builtin);"
+  emitLns [
+    "#ifdef __cplusplus",
+    "}",
+    "#endif",
+    "#endif"
+  ]
+
+/--
+Returns the C header of the current module.  See the section comment above for its contents.
+-/
+public def emitH (modName : Name) : CoreM String := do
+  let (_, { buf, .. }) ←
+    emitHeader
+      |>.run { localDecls := #[], otherModuleDecls := #[], modName }
+      |>.run {}
+      |>.run (phase := .impure)
+  return buf
+
+/--
+Writes a header produced by `emitH` to `path` unless the file already has this content, so that
+build tools that compare modification times do not rebuild the C code that includes it.
+-/
+public def writeHeader (path : System.FilePath) (contents : String) : IO Unit := do
+  let bytes := contents.toUTF8
+  if ← path.pathExists then
+    if (← IO.FS.readBinFile path) == bytes then
+      return
+  let tmp := path.addExtension s!"tmp{← IO.Process.getPID}"
+  IO.FS.writeBinFile tmp bytes
+  IO.FS.rename tmp path
+
 end Lean.Compiler.LCNF
