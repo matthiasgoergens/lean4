@@ -11,6 +11,7 @@ public import Lake.Config.Monad
 public import Lake.Util.JsonObject
 public import Lake.Util.IO
 public import Lake.Build.Actions
+import Lake.Build.Infos
 
 /-! # Common Build Tools
 This file defines general utilities that abstract common
@@ -839,6 +840,103 @@ public def inputDir
     Job.collectArray (traceCaption := path.toString) <$> ps.mapM (inputFile · text)
 
 /--
+Parses the prerequisites of the first rule in a Makefile fragment, as written by `cc -MD` and
+`cc -M`: the target and `:` are dropped, `\`-newline continues a line, `\ ` escapes a space, and
+`$$` is a `$`.
+-/
+public def parseMakeDeps (contents : String) : Array FilePath := Id.run do
+  let contents := contents.replace "\\\r\n" " " |>.replace "\\\n" " " |>.replace "$$" "$"
+  let some colon := contents.find? ": "
+    | return #[]
+  let mut deps : Array FilePath := #[]
+  let mut dep := ""
+  let mut escaped := false
+  for c in (contents.sliceFrom colon).drop 2 |>.copy do
+    if escaped then
+      dep := if c == ' ' || c == '#' then dep.push c else dep.push '\\' |>.push c
+      escaped := false
+    else if c == '\\' then
+      escaped := true
+    else if c == '\n' then
+      break
+    else if c.isWhitespace then
+      unless dep.isEmpty do deps := deps.push (FilePath.mk dep)
+      dep := ""
+    else
+      dep := dep.push c
+  unless dep.isEmpty do deps := deps.push (FilePath.mk dep)
+  return deps
+
+/--
+Returns the module whose C header (`Module.hFile`) is `path`, if any.  `path` is either the header's
+path under a package's `includeDir`, or, for a header that does not exist yet, the `<package/...>`
+path from the `#include`, as `-MG` reports it.
+-/
+def findHeaderModule? (path : FilePath) : JobM (Option Module) := do
+  for pkg in (← getWorkspace).packages do
+    let pkgName := pkg.origName.toString (escape := false)
+    let pkgDir := pkg.includeDir / pkgName
+    let underIncludeDir? :=
+      path.toString.dropPrefix? (pkgDir.toString ++ FilePath.pathSeparator.toString)
+    let asIncluded? := path.toString.dropPrefix? (pkgName ++ "/")
+    let some rel := underIncludeDir? <|> asIncluded? | continue
+    let rel : FilePath := rel.copy
+    unless rel.extension == some "h" do continue
+    let name := (rel.withExtension "").components.foldl (·.str ·) .anonymous
+    if let some mod ← findModule? name then
+      if mod.pkg == pkg then
+        return some mod
+  return none
+
+/--
+Ensures that the C headers of Lean modules that `srcFile` includes are up to date, and adds every
+file it includes to the trace.
+
+The included files are those listed in `depFile` by the previous compilation (`-MD`), or by the
+preprocessor if `depFile` is missing or older than `srcFile` or a file it lists.
+-/
+def trackIncludes
+  (srcFile depFile : FilePath) (args : Array String) (compiler : FilePath)
+: JobM Unit := do
+  -- `-MG` lists generated headers that do not exist yet.  `-M` rather than `-MM`, because GCC's
+  -- `-MM` takes a missing `<pkg/Mod.h>` for a system header and leaves it out.
+  let discover := do
+    createParentDirs depFile
+    proc (quiet := true) {
+      cmd := compiler.toString
+      args := #["-M", "-MG", "-MF", depFile.toString, srcFile.toString] ++ args
+    }
+  unless ← depFileUpToDate srcFile depFile do discover
+  let mut deps := parseMakeDeps (← IO.FS.readFile depFile)
+  -- A header that did not exist yet hid the files it includes, so ask again once it does.
+  if ← fetchHeaders deps then
+    discover
+    deps := parseMakeDeps (← IO.FS.readFile depFile)
+    discard <| fetchHeaders deps
+  for dep in deps do
+    if (← dep.pathExists) then
+      addTrace (← computeTrace dep)
+where
+  /-- Whether `depFile` exists and is not older than `srcFile` or any file it lists. -/
+  depFileUpToDate (srcFile depFile : FilePath) : JobM Bool := do
+    unless ← depFile.pathExists do return false
+    let depMTime ← getMTime depFile
+    let isNewer (file : FilePath) : JobM Bool := do
+      if ← file.pathExists then
+        return compare (← getMTime file) depMTime == .gt
+      return false
+    if ← isNewer srcFile then return false
+    (parseMakeDeps (← IO.FS.readFile depFile)).allM fun dep => return !(← isNewer dep)
+  /-- Builds the module headers among `deps`; returns whether any of them did not exist before. -/
+  fetchHeaders (deps : Array FilePath) : JobM Bool :=
+    deps.foldlM (init := false) fun missing dep => do
+      let some mod ← findHeaderModule? dep
+        | return missing
+      let existed ← dep.pathExists
+      discard <| (← mod.h.fetch).await
+      return missing || !existed
+
+/--
 Build an object file from a source file job using `compiler`. The invocation is:
 
 ```
@@ -852,18 +950,30 @@ be `weakArgs` to avoid build artifact incompatibility between systems
 
 You can add more components to the trace via `extraDepTrace`,
 which will be computed in the resulting `Job` before building.
+
+The `includeDir` of every package in the workspace is added to the include path, so that C code can
+include the headers that `lean` generates for their modules (e.g., `#include <pkg/Mod.h>`).
+By default, the files the source includes are part of the trace, and the headers of Lean modules
+among them are built first.  This uses the `-M` options of GCC and Clang; pass
+`trackIncludes := false` for compilers without them.
 -/
 @[inline] public def buildO
   (oFile : FilePath) (srcJob : Job FilePath)
   (weakArgs traceArgs : Array String := #[]) (compiler : FilePath := "cc")
-  (extraDepTrace : JobM _ := pure BuildTrace.nil)
+  (extraDepTrace : JobM _ := pure BuildTrace.nil) (trackIncludes : Bool := true)
 : SpawnM (Job FilePath) :=
   srcJob.mapM fun srcFile => do
     addPlatformTrace -- object files are platform-dependent artifacts
     addPureTrace traceArgs "traceArgs"
     addTrace (← extraDepTrace)
+    let includeArgs := (← getWorkspace).packages.flatMap (#["-I", ·.includeDir.toString])
+    let args := weakArgs ++ includeArgs ++ traceArgs
+    let depFile := oFile.addExtension "d"
+    if trackIncludes then
+      Lake.trackIncludes srcFile depFile args compiler
     let art ← buildArtifactUnlessUpToDate oFile (ext := "o") do
-      compileO oFile srcFile (weakArgs ++ traceArgs) compiler
+      let depArgs := if trackIncludes then #["-MD", "-MF", depFile.toString] else #[]
+      compileO oFile srcFile (args ++ depArgs) compiler
     return art.path
 
 /--

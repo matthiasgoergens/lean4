@@ -626,6 +626,9 @@ def noIRSigError :=
 def noCError :=
   "No `.c` generated. This may be a bug in Lean or Lake."
 
+def noHError :=
+  "No C header generated. This may be a bug in Lean or Lake."
+
 /-- Computes the import artifacts and transitive import trace of a module's imports. -/
 def Module.computeExportInfo (mod : Module) : FetchM (Job ModuleExportInfo) := do
   (← mod.elabArts.fetch).mapM (sync := true) fun arts => do
@@ -902,6 +905,7 @@ public def Module.clearOutputHashesCore (mod : Module) : IO PUnit := do
     clearFileHash mod.irSigFile
     clearFileHash mod.irFile
     clearFileHash mod.cFile
+    clearFileHash mod.hFile
     clearFileHash mod.bcFile
   catch e =>
     error s!"failed to remove output hashes: {e}"
@@ -914,8 +918,11 @@ public def Module.clearOutputHashes (mod : Module) : IO PUnit := do
     error s!"failed to remove ltar hash: {e}"
   mod.clearOutputHashesCore
 
-/-- Remove all existing artifacts produced by a Lean build of the module. -/
-public def Module.clearOutputArtifacts (mod : Module) : IO PUnit := do
+/--
+Remove all existing artifacts produced by a Lean build of the module.
+With `keepH`, keep the C header for `lean` to overwrite only if it changes (see `Module.hFile`).
+-/
+public def Module.clearOutputArtifacts (mod : Module) (keepH := false) : IO PUnit := do
   try
     removeFileIfExists mod.ltarFile
     removeFileIfExists mod.oleanFile
@@ -925,6 +932,7 @@ public def Module.clearOutputArtifacts (mod : Module) : IO PUnit := do
     removeFileIfExists mod.irSigFile
     removeFileIfExists mod.irFile
     removeFileIfExists mod.cFile
+    unless keepH do removeFileIfExists mod.hFile
     removeFileIfExists mod.bcFile
   catch e =>
     error s!"failed to remove output artifacts: {e}"
@@ -940,16 +948,21 @@ public def Module.clearIROutputHashes (mod : Module) : IO PUnit := do
     clearFileHash mod.irSigFile
     clearFileHash mod.irFile
     clearFileHash mod.cFile
+    clearFileHash mod.hFile
   catch e =>
     error s!"failed to remove IR output hashes: {e}"
 
-/-- Remove all existing artifacts produced by a `leanir` build of the module. -/
-public def Module.clearIROutputArtifacts (mod : Module) : IO PUnit := do
+/--
+Remove all existing artifacts produced by a `leanir` build of the module.
+`keepH` is as in `clearOutputArtifacts`.
+-/
+public def Module.clearIROutputArtifacts (mod : Module) (keepH := false) : IO PUnit := do
   try
     removeFileIfExists mod.ltarFile
     removeFileIfExists mod.irSigFile
     removeFileIfExists mod.irFile
     removeFileIfExists mod.cFile
+    unless keepH do removeFileIfExists mod.hFile
   catch e =>
     error s!"failed to remove IR output artifacts: {e}"
   finally
@@ -967,6 +980,7 @@ public def Module.cacheOutputHashes (mod : Module) : IO PUnit := do
     cacheFileHashIfExists mod.irSigFile
     cacheFileHashIfExists mod.irFile
     cacheFileHashIfExists mod.cFile
+    cacheFileHashIfExists mod.hFile
     cacheFileHashIfExists mod.bcFile
   catch e =>
     error s!"failed to save output hashes: {e}"
@@ -983,6 +997,7 @@ def ModuleOutputDescrs.resolve
     ir? := ← descrs.ir?.mapM resolve
     ilean := ← resolve descrs.ilean
     c? := ← descrs.c?.mapM resolve
+    h? := ← descrs.h?.mapM resolve
     ltar? := ← descrs.ltar?.mapM resolve
   }
   if Lean.Internal.hasLLVMBackend () then
@@ -1041,6 +1056,7 @@ def Module.cacheOutputArtifacts
     ir? := ← cacheIf? (isModule && !postponesCompile) mod.irFile "ir"
     ilean := ← cache mod.ileanFile "ilean"
     c? := ← cacheIf? (!(isModule && postponesCompile)) mod.cFile "c"
+    h? := ← cacheIf? (!(isModule && postponesCompile)) mod.hFile "h"
     bc? := ← cacheIf? (Lean.Internal.hasLLVMBackend ()) mod.bcFile "bc"
     ltar? := ← cacheIf? (← mod.ltarFile.pathExists) mod.ltarFile "ltar"
   }
@@ -1070,6 +1086,7 @@ def Module.restoreAllArtifacts (mod : Module) (cached : ModuleOutputArtifacts) :
     irSig? := ← restoreSome mod.irSigFile cached.irSig?
     ir? := ← restoreSome mod.irFile cached.ir?
     c? := ← restoreSome mod.cFile cached.c?
+    h? := ← restoreSome mod.hFile cached.h?
     bc? := ← restoreSome mod.bcFile cached.bc?
     ltar? := ← restoreSome mod.ltarFile cached.ltar?
   }
@@ -1089,6 +1106,7 @@ public def Module.checkArtifactsExist
   -- When code generation is postponed, `irArts` produces the IR and `.c` on its own schedule.
   unless skipIR do
     unless (← self.cFile.pathExists) do return false
+    unless (← self.hFile.pathExists) do return false
     if isModule then
       unless (← self.irSigFile.pathExists) do return false
       unless (← self.irFile.pathExists) do return false
@@ -1117,7 +1135,7 @@ public protected def Module.getMTime
       |> max (← getMTime self.oleanPrivateFile)
     -- When code generation is postponed, `irArts` produces the IR and `.c` on its own schedule.
     unless skipIR do
-      mtime := max mtime (← getMTime self.cFile)
+      mtime := max mtime (← getMTime self.cFile) |> max (← getMTime self.hFile)
       if isModule then
         mtime := mtime
         |> max (← getMTime self.irSigFile)
@@ -1140,6 +1158,7 @@ def ModuleOutputArtifacts.setMTime (self : ModuleOutputArtifacts) (mtime : MTime
     irSig? := self.irSig?.map ({· with mtime})
     ir? := self.ir?.map ({· with mtime})
     c? := self.c?.map ({· with mtime})
+    h? := self.h?.map ({· with mtime})
     bc? := self.bc?.map ({· with mtime})
   }
 
@@ -1161,6 +1180,7 @@ def Module.computeIRArtifacts
     irSig? := some <| ← compute mod.irSigFile "ir.sig"
     ir? := some <| ← compute mod.irFile "ir"
     c? := some <| ← compute mod.cFile "c"
+    h? := some <| ← compute mod.hFile "h"
     ltar? := if reuse then elabArts.ltar? else none
   }
 where
@@ -1180,6 +1200,7 @@ def Module.computeArtifacts
     irSig? := ← computeIf (isModule && !skipIR) mod.irSigFile "ir.sig"
     ir? := ← computeIf (isModule && !skipIR) mod.irFile "ir"
     c? := ← computeIf (!(isModule && skipIR)) mod.cFile "c"
+    h? := ← computeIf (!(isModule && skipIR)) mod.hFile "h"
     bc? := ← computeIf (Lean.Internal.hasLLVMBackend ()) mod.bcFile "bc"
     ltar? :=  ← computeIf (← mod.ltarFile.pathExists) mod.ltarFile "ltar"
   }
@@ -1206,6 +1227,7 @@ def Module.packLtar
       "-s",
       "-C", self.leanLibDir.toString,
       "-C", self.irDir.toString,
+      "-C", self.hDir.toString,
       self.ltarFile.toString,
       self.fileName "trace"
     ]
@@ -1224,6 +1246,8 @@ def Module.packLtar
       args := addArt args "0" art
     if let some art := arts.c? then
       args := addArt args "1" art
+    if let some art := arts.h? then
+      args := addArt args "2" art
     if Lean.Internal.hasLLVMBackend () then
       let some art := arts.bc?
         | error "LLVM backend enabled but module outputs lack bitcode"
@@ -1247,6 +1271,7 @@ def Module.unpackLtar (self : Module) (ltar : FilePath) (inputHash : Hash) : Job
   let args := #[
     "-C", self.leanLibDir.toString,
     "-C", self.irDir.toString,
+    "-C", self.hDir.toString,
     "-x", "-j", "-"
   ]
   proc (quiet := true) (input? := input.compress) {cmd := (← getLeantar).toString, args}
@@ -1276,9 +1301,9 @@ def Module.buildLean
   let relSrcFile := relPathFrom mod.pkg.dir presetup.srcFile
   let setup ← mkModuleSetup mod presetup
   let arts := mod.mkArtifacts presetup.srcFile presetup.isModule
-  mod.clearOutputArtifacts
+  mod.clearOutputArtifacts (keepH := true)
   compileLeanModule presetup.srcFile relSrcFile setup mod.setupFile arts args
-    (← getLeanPath) (← getLean)
+    (← getLeanPath) (← getLean) (hFile? := mod.hFile)
   unless presetup.srcMTime == (← getMTime presetup.srcFile) do
     error s!"module source file:\
       \n   {presetup.srcFile}\
@@ -1493,8 +1518,9 @@ def Module.recBuildIRArts (mod : Module) : FetchM (Job ModuleOutputArtifacts) :=
       let irSetup ← mkModuleSetup mod {presetup with directImportArts := impInfo.directArts}
         (elabOnly := false)
       IO.FS.writeFile mod.irSetupFile (toJson irSetup).pretty
-      mod.clearIROutputArtifacts
+      mod.clearIROutputArtifacts (keepH := true)
       compileLeanIR mod.irSetupFile mod.irFile mod.cFile (← getLeanPath) (← getLeanir)
+        (hFile? := mod.hFile)
     let arts ← mod.computeIRArtifacts elabArts upToDate
     let arts ← adjustMTime arts mod.irTraceFile
     let arts ← trackOutputsIfEnabled arts
@@ -1566,6 +1592,10 @@ public def Module.cFacetConfig : ModuleFacetConfig cFacet :=
       addTrace art.trace
       addLeanTrace
       return art.path
+
+/-- The `ModuleFacetConfig` for the builtin `hFacet`. -/
+public def Module.hFacetConfig : ModuleFacetConfig hFacet :=
+  mkFacetJobConfig <| fetchIRArtCore "h" (·.h?) noHError
 
 /-- The `ModuleFacetConfig` for the builtin `bcFacet`. -/
 public def Module.bcFacetConfig : ModuleFacetConfig bcFacet :=
@@ -1769,6 +1799,7 @@ public def Module.initFacetConfigs : DNameMap ModuleFacetConfig :=
   |>.insert irSigFacet irSigFacetConfig
   |>.insert irFacet irFacetConfig
   |>.insert cFacet cFacetConfig
+  |>.insert hFacet hFacetConfig
   |>.insert bcFacet bcFacetConfig
   |>.insert coFacet coFacetConfig
   |>.insert coExportFacet coExportFacetConfig

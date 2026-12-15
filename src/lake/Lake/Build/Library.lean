@@ -82,6 +82,14 @@ def LeanLib.recBuildIRArts (self : LeanLib) : FetchM (Job Unit) := ensureJob do
 public def LeanLib.irArtsFacetConfig : LibraryFacetConfig irArtsFacet :=
   mkFacetJobConfig recBuildIRArts
 
+def LeanLib.recBuildHeaders (self : LeanLib) : FetchM (Job (Array FilePath)) := do
+  let mods ← (← self.modules.fetch).await
+  return Job.collectArray (← mods.mapM (·.h.fetch)) "headers"
+
+/-- The `LibraryFacetConfig` for the builtin `headersFacet`. -/
+public def LeanLib.headersFacetConfig : LibraryFacetConfig headersFacet :=
+  mkFacetJobConfig recBuildHeaders
+
 /-- The `LibraryFacetConfig` for the builtin `leanArtsFacet`. -/
 public def LeanLib.leanArtsFacetConfig : LibraryFacetConfig leanArtsFacet :=
   mkFacetJobConfig (memoize := false) (·.irArts.fetch)
@@ -206,6 +214,7 @@ public def LeanLib.initFacetConfigs : DNameMap LeanLibFacetConfig :=
   |>.insert elabArtsFacet elabArtsFacetConfig
   |>.insert irArtsFacet irArtsFacetConfig
   |>.insert leanArtsFacet leanArtsFacetConfig
+  |>.insert headersFacet headersFacetConfig
   |>.insert staticFacet staticFacetConfig
   |>.insert staticExportFacet staticExportFacetConfig
   |>.insert sharedFacet sharedFacetConfig

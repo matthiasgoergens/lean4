@@ -1,0 +1,20 @@
+// Lean compiler output: C interface
+// Module: Ffi
+#ifndef LEAN_Ffi_H
+#define LEAN_Ffi_H
+#include <lean/lean.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+uint64_t ffi_add(uint64_t, uint64_t);
+uint32_t ffi_count(void);
+lean_obj_res ffi_greet(b_lean_obj_arg, uint8_t);
+lean_obj_res ffi_log(uint64_t);
+size_t ffi_size(b_lean_obj_arg);
+lean_obj_res ffi_twice(lean_obj_arg);
+extern lean_object* ffi_version;
+lean_obj_res initialize_Ffi(uint8_t builtin);
+#ifdef __cplusplus
+}
+#endif
+#endif

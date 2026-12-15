@@ -1,0 +1,16 @@
+// Lean compiler output: C interface
+// Module: Mod
+#ifndef LEAN_Mod_H
+#define LEAN_Mod_H
+#include <lean/lean.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+uint32_t mod_double(uint32_t);
+lean_obj_res runtime_initialize_Mod(uint8_t builtin);
+lean_obj_res meta_initialize_Mod(uint8_t builtin);
+lean_obj_res initialize_Mod(uint8_t builtin);
+#ifdef __cplusplus
+}
+#endif
+#endif

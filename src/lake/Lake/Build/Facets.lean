@@ -200,6 +200,12 @@ builtin_facet ir : Module => FilePath
 /-- The C file produced by `lean`. -/
 builtin_facet c : Module => FilePath
 
+/--
+The C header produced by `lean` alongside `c`.
+It declares the module's `@[export]` and `@[extern]` functions and its initializers.
+-/
+builtin_facet h : Module => FilePath
+
 /-- The LLVM bitcode (`bc`) file produced by `lean`. -/
 builtin_facet bc : Module => FilePath
 
@@ -313,6 +319,9 @@ builtin_facet elabArts : LeanLib => Unit
 
 /-- A Lean library's Lean artifacts (e.g., `ir`, `ir.sig`, `c`). -/
 builtin_facet irArts : LeanLib => Unit
+
+/-- The C headers of a Lean library's modules (see `Module.hFacet`). -/
+builtin_facet headers : LeanLib => Array FilePath
 
 /-- A Lean library's Lean artifacts. -/
 builtin_facet leanArts : LeanLib => Unit

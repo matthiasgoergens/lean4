@@ -30,12 +30,17 @@ public def compileLeanIR
   (setupFile irFile cFile : FilePath)
   (leanPath : SearchPath := [])
   (leanir : FilePath := "leanir")
+  (hFile? : Option FilePath := none)
 : LogIO Unit := do
   createParentDirs irFile
   createParentDirs cFile
+  let mut args := #[setupFile.toString, irFile.toString, cFile.toString]
+  if let some hFile := hFile? then
+    createParentDirs hFile
+    args := args.push s!"--h={hFile}"
   proc {
     cmd := leanir.toString
-    args := #[setupFile.toString, irFile.toString, cFile.toString]
+    args
     env := #[("LEAN_PATH", leanPath.toString)]
   }
 
@@ -46,6 +51,7 @@ public def compileLeanModule
   (leanArgs : Array String := #[])
   (leanPath : SearchPath := [])
   (lean : FilePath := "lean")
+  (hFile? : Option FilePath := none)
 : LogIO Unit := do
   let mut args := leanArgs.push leanFile.toString
   if let some oleanFile := arts.olean? then
@@ -60,6 +66,9 @@ public def compileLeanModule
     if let some cFile := arts.c? then
       createParentDirs cFile
       args := args ++ #["-c", cFile.toString]
+      if let some hFile := hFile? then
+        createParentDirs hFile
+        args := args.push s!"--h={hFile}"
   if let some bcFile := arts.bc? then
     createParentDirs bcFile
     args := args ++ #["-b", bcFile.toString]

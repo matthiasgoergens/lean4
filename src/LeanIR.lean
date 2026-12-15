@@ -72,17 +72,20 @@ def setConfigOption (opts : Options) (arg : String) : IO Options := do
 
 public def main (args : List String) : IO UInt32 := do
   let setupFile::irFile::c::optArgs := args | do
-    IO.println s!"usage: leanir <setup.json> <output.ir> <output.c> [--stat] <-Dopt=val>..."
+    IO.println s!"usage: leanir <setup.json> <output.ir> <output.c> [--h=<output.h>] [--stat] <-Dopt=val>..."
     return 1
 
   let setup ← ModuleSetup.load setupFile
   let modName := setup.name
 
   let mut printStats := false
+  let mut h? : Option System.FilePath := none
   let mut opts := setup.options.toOptions
   for optArg in optArgs do
     if optArg == "--stat" then
       printStats := true
+    else if let some h := optArg.dropPrefix? "--h=" then
+      h? := some h.copy
     else
       opts ← setConfigOption opts optArg
   opts := Compiler.compiler.inLeanIR.set opts true
@@ -179,6 +182,10 @@ public def main (args : List String) : IO UInt32 := do
     let data ← Compiler.LCNF.emitC modName
       |>.toIO' { fileName := irFile, fileMap := default } { env }
     out.write data.toUTF8
+  if let some h := h? then
+    let data ← profileitIO "C header generation" opts do
+      Compiler.LCNF.emitH modName |>.toIO' { fileName := irFile, fileMap := default } { env }
+    Compiler.LCNF.writeHeader h data
 
   displayCumulativeProfilingTimes
   if printStats then

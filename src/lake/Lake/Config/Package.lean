@@ -371,6 +371,13 @@ public def id? (self : Package) : Option PkgId :=
 @[inline] public def leanLibDir (self : Package) : FilePath :=
   self.buildDir / self.config.leanLibDir.normalize
 
+/--
+The root of the C headers that `lean` generates for the package's modules.  They are in a
+subdirectory named after the package (see `Module.hDir`) and included as `<package/Module/Path.h>`.
+-/
+@[inline] public def includeDir (self : Package) : FilePath :=
+  self.buildDir / "include"
+
 /-- **For internal use only.** The directory containing Lean header files in a bootstrap package. -/
 @[inline] public def bootstrapIncludeDir (self : Package) : FilePath :=
   self.buildDir / "include"
