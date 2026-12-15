@@ -384,7 +384,7 @@ static inline size_t lean_unbox(lean_object * o) { return (size_t)(o) >> 1; }
 #if defined(__SANITIZE_THREAD__)
 #define LEAN_TSAN
 #endif
-/* LEAN_TSAN_CHECK_ST (chosen with -D): ST updates of m_rc stay plain, so TSan reports an ST object
+/* LEAN_TSAN_CHECK_ST (chosen with -D, only takes effect under LEAN_TSAN): ST updates of m_rc stay plain, so TSan reports an ST object
    shared between threads; the ST/MT test is a relaxed atomic load; MT updates are atomic as always. */
 
 /*
@@ -393,7 +393,7 @@ non-atomic single-threaded fast paths are not flagged as data races.
 */
 
 static inline int lean_internal_get_rc(lean_object* o) {
-#ifdef LEAN_TSAN_CHECK_ST
+#if defined(LEAN_TSAN) && defined(LEAN_TSAN_CHECK_ST)
     /* Relaxed atomic load: the ST/MT test is not itself a race, but a plain ST update elsewhere is. */
 #ifdef __cplusplus
     return std::atomic_load_explicit((_Atomic(int)*)(&(o)->m_rc), std::memory_order_relaxed);
@@ -412,7 +412,7 @@ static inline int lean_internal_get_rc(lean_object* o) {
 }
 
 static inline void lean_internal_set_rc(lean_object* o, int rc) {
-#ifdef LEAN_TSAN_CHECK_ST
+#if defined(LEAN_TSAN) && defined(LEAN_TSAN_CHECK_ST)
     /* Initialisation, not an ST update: relaxed atomic store. */
 #ifdef __cplusplus
     std::atomic_store_explicit((_Atomic(int)*)(&(o)->m_rc), rc, std::memory_order_relaxed);
