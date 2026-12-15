@@ -952,7 +952,10 @@ public def Module.clearIROutputHashes (mod : Module) : IO PUnit := do
   catch e =>
     error s!"failed to remove IR output hashes: {e}"
 
-/-- Remove all existing artifacts produced by a `leanir` build of the module (see `clearOutputArtifacts`). -/
+/--
+Remove all existing artifacts produced by a `leanir` build of the module.
+`keepH` is as in `clearOutputArtifacts`.
+-/
 public def Module.clearIROutputArtifacts (mod : Module) (keepH := false) : IO PUnit := do
   try
     removeFileIfExists mod.ltarFile

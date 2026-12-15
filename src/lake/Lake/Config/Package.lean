@@ -372,8 +372,8 @@ public def id? (self : Package) : Option PkgId :=
   self.buildDir / self.config.leanLibDir.normalize
 
 /--
-The directory containing the C headers that `lean` generates for the package's modules, in a
-subdirectory named after the package, so that they are included as `<package/Module/Path.h>`.
+The root of the C headers that `lean` generates for the package's modules.  They are in a
+subdirectory named after the package (see `Module.hDir`) and included as `<package/Module/Path.h>`.
 -/
 @[inline] public def includeDir (self : Package) : FilePath :=
   self.buildDir / "include"

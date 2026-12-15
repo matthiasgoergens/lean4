@@ -868,16 +868,18 @@ public def parseMakeDeps (contents : String) : Array FilePath := Id.run do
   return deps
 
 /--
-Returns the module whose C header (`Module.hFile`) is `path`, if any.
-`path` is spelled as the C compiler reports it: absolute if the header was found through
-`Package.includeDir`, or as written in the `#include` if it does not exist yet (`-MG`).
+Returns the module whose C header (`Module.hFile`) is `path`, if any.  `path` is either the header's
+path under a package's `includeDir`, or, for a header that does not exist yet, the `<package/...>`
+path from the `#include`, as `-MG` reports it.
 -/
 def findHeaderModule? (path : FilePath) : JobM (Option Module) := do
   for pkg in (← getWorkspace).packages do
-    let pkgDir := pkg.includeDir / pkg.origName.toString (escape := false)
-    let rel? := (path.toString.dropPrefix? (pkgDir.toString ++ FilePath.pathSeparator.toString)) <|>
-      (path.toString.dropPrefix? (pkg.origName.toString (escape := false) ++ "/"))
-    let some rel := rel? | continue
+    let pkgName := pkg.origName.toString (escape := false)
+    let pkgDir := pkg.includeDir / pkgName
+    let underIncludeDir? :=
+      path.toString.dropPrefix? (pkgDir.toString ++ FilePath.pathSeparator.toString)
+    let asIncluded? := path.toString.dropPrefix? (pkgName ++ "/")
+    let some rel := underIncludeDir? <|> asIncluded? | continue
     let rel : FilePath := rel.copy
     unless rel.extension == some "h" do continue
     let name := (rel.withExtension "").components.foldl (·.str ·) .anonymous
@@ -951,14 +953,14 @@ which will be computed in the resulting `Job` before building.
 
 The `includeDir` of every package in the workspace is added to the include path, so that C code can
 include the headers that `lean` generates for their modules (e.g., `#include <pkg/Mod.h>`).
-With `trackIncludes` (the default), the files the source includes are part of the trace, and the
-headers of Lean modules among them are built first.  This uses the `-M` options of GCC and Clang;
-disable it for compilers without them.
+By default, the files the source includes are part of the trace, and the headers of Lean modules
+among them are built first.  This uses the `-M` options of GCC and Clang; pass
+`trackIncludes := false` for compilers without them.
 -/
 @[inline] public def buildO
   (oFile : FilePath) (srcJob : Job FilePath)
   (weakArgs traceArgs : Array String := #[]) (compiler : FilePath := "cc")
-  (extraDepTrace : JobM _ := pure BuildTrace.nil) (trackIncludes := true)
+  (extraDepTrace : JobM _ := pure BuildTrace.nil) (trackIncludes : Bool := true)
 : SpawnM (Job FilePath) :=
   srcJob.mapM fun srcFile => do
     addPlatformTrace -- object files are platform-dependent artifacts
