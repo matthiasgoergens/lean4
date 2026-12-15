@@ -890,15 +890,14 @@ def findHeaderModule? (path : FilePath) : JobM (Option Module) := do
 Ensures that the C headers of Lean modules that `srcFile` includes are up to date, and adds every
 file it includes to the trace.
 
-The included files are those listed in `depFile` by the previous compilation (`-MD`). If that is
-missing, or older than `srcFile` or a file it lists (which may now include another header), they
-are found by running the preprocessor (`-M -MG`), which also
-lists generated headers that do not exist yet.  This includes system headers, because GCC's `-MM`
-takes a missing `<pkg/Mod.h>` for one and leaves it out.
+The included files are those listed in `depFile` by the previous compilation (`-MD`), or by the
+preprocessor if `depFile` is missing or older than `srcFile` or a file it lists.
 -/
 def trackIncludes
   (srcFile depFile : FilePath) (args : Array String) (compiler : FilePath)
 : JobM Unit := do
+  -- `-MG` lists generated headers that do not exist yet.  `-M` rather than `-MM`, because GCC's
+  -- `-MM` takes a missing `<pkg/Mod.h>` for a system header and leaves it out.
   let discover := do
     createParentDirs depFile
     proc (quiet := true) {

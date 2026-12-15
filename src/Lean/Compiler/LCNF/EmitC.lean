@@ -1278,9 +1278,9 @@ def emitHeader : EmitM Unit := do
     | none => sigs
   for (cName, sig) in sigs.qsort (·.1 < ·.1) do
     emitHeaderDecl sig cName
-  let phases := if env.header.isModule then [IRPhases.runtime, .comptime, .all] else [.all]
-  for phases in phases do
-    emitLn s!"lean_obj_res {← getModInitFn phases}(uint8_t builtin);"
+  let initPhases := if env.header.isModule then [IRPhases.runtime, .comptime, .all] else [.all]
+  for phase in initPhases do
+    emitLn s!"lean_obj_res {← getModInitFn phase}(uint8_t builtin);"
   emitLns [
     "#ifdef __cplusplus",
     "}",
