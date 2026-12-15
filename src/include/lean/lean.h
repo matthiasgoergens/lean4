@@ -384,6 +384,8 @@ static inline size_t lean_unbox(lean_object * o) { return (size_t)(o) >> 1; }
 #if defined(__SANITIZE_THREAD__)
 #define LEAN_TSAN
 #endif
+/* LEAN_TSAN_CHECK_ST (chosen with -D, only takes effect under LEAN_TSAN): ST updates of m_rc stay plain, so TSan reports an ST object
+   shared between threads; the ST/MT test is a relaxed atomic load; MT updates are atomic as always. */
 
 /*
 Under TSan we access `m_rc` through sequentially consistent atomics so that the otherwise
@@ -391,7 +393,14 @@ non-atomic single-threaded fast paths are not flagged as data races.
 */
 
 static inline int lean_internal_get_rc(lean_object* o) {
-#ifdef LEAN_TSAN
+#if defined(LEAN_TSAN) && defined(LEAN_TSAN_CHECK_ST)
+    /* Relaxed atomic load: the ST/MT test is not itself a race, but a plain ST update elsewhere is. */
+#ifdef __cplusplus
+    return std::atomic_load_explicit((_Atomic(int)*)(&(o)->m_rc), std::memory_order_relaxed);
+#else
+    return atomic_load_explicit((_Atomic(int)*)(&(o)->m_rc), memory_order_relaxed);
+#endif
+#elif defined(LEAN_TSAN)
 #ifdef __cplusplus
     return std::atomic_load_explicit((_Atomic(int)*)(&(o)->m_rc), std::memory_order_seq_cst);
 #else
@@ -403,7 +412,14 @@ static inline int lean_internal_get_rc(lean_object* o) {
 }
 
 static inline void lean_internal_set_rc(lean_object* o, int rc) {
-#ifdef LEAN_TSAN
+#if defined(LEAN_TSAN) && defined(LEAN_TSAN_CHECK_ST)
+    /* Initialisation, not an ST update: relaxed atomic store. */
+#ifdef __cplusplus
+    std::atomic_store_explicit((_Atomic(int)*)(&(o)->m_rc), rc, std::memory_order_relaxed);
+#else
+    atomic_store_explicit((_Atomic(int)*)(&(o)->m_rc), rc, memory_order_relaxed);
+#endif
+#elif defined(LEAN_TSAN)
 #ifdef __cplusplus
     std::atomic_store_explicit((_Atomic(int)*)(&(o)->m_rc), rc, std::memory_order_seq_cst);
 #else
@@ -415,7 +431,7 @@ static inline void lean_internal_set_rc(lean_object* o, int rc) {
 }
 
 static inline void lean_internal_add_rc(lean_object* o, int add) {
-#ifdef LEAN_TSAN
+#if defined(LEAN_TSAN) && !defined(LEAN_TSAN_CHECK_ST)
 #ifdef __cplusplus
     std::atomic_fetch_add_explicit((_Atomic(int)*)(&(o)->m_rc), add, std::memory_order_seq_cst);
 #else
@@ -431,7 +447,7 @@ static inline void lean_internal_add_rc(lean_object* o, int add) {
 }
 
 static inline void lean_internal_sub_rc(lean_object* o, int sub) {
-#ifdef LEAN_TSAN
+#if defined(LEAN_TSAN) && !defined(LEAN_TSAN_CHECK_ST)
 #ifdef __cplusplus
     std::atomic_fetch_sub_explicit((_Atomic(int)*)(&(o)->m_rc), sub, std::memory_order_seq_cst);
 #else
