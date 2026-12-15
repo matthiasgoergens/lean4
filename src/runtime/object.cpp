@@ -1075,11 +1075,23 @@ public:
         if (object * t = wait_any_check(task_list))
             return t;
         unique_lock<mutex> lock(m_mutex);
-        while (true) {
-            if (object * t = wait_any_check(task_list))
-                return t;
-            m_task_finished_cv.wait(lock);
+        if (object * t = wait_any_check(task_list))
+            return t;
+        // see `wait_for`
+        bool in_pool = g_current_task_object && g_current_task_object->m_imp.load(std::memory_order_relaxed)->m_prio <= LEAN_MAX_PRIO;
+        if (in_pool) {
+            m_max_std_workers++;
+            if (m_idle_std_workers == 0)
+                spawn_worker();
+            else
+                m_queue_cv.notify_one();
         }
+        object * t = nullptr;
+        m_task_finished_cv.wait(lock, [&]() { return (t = wait_any_check(task_list)) != nullptr; });
+        if (in_pool) {
+            m_max_std_workers--;
+        }
+        return t;
     }
 
     void deactivate_task(lean_task_object * t) {
