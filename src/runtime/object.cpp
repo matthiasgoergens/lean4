@@ -780,7 +780,7 @@ class task_manager {
     std::vector<std::unique_ptr<lthread>>         m_std_workers;
     unsigned                                      m_idle_std_workers{0};
     unsigned                                      m_max_std_workers{0};
-    // number of standard workers blocked in `wait_for`, which do not count towards the maximum
+    // number of standard workers blocked in `wait_for` or `wait_any`, which do not count towards the maximum
     unsigned                                      m_blocked_std_workers{0};
     unsigned                                      m_num_dedicated_workers{0};
     std::deque<lean_task_object *>                m_queues[LEAN_MAX_PRIO+1];
@@ -871,8 +871,8 @@ class task_manager {
 
                 // There's work to be done.
                 // If we have reached the maximum number of standard workers (because a worker
-                // blocked in `wait_for` resumed or the maximum was decreased), wait for someone
-                // else to become idle before picking up new work.
+                // blocked in `wait_for` or `wait_any` resumed or the maximum was decreased), wait
+                // for someone else to become idle before picking up new work.
                 // But during shutdown, we skip this throttling:
                 // because the finalizer might have called m_queue_cv.notify_all() for the last
                 // time, we don't want to get stuck behind the wait().
@@ -1077,11 +1077,23 @@ public:
         if (object * t = wait_any_check(task_list))
             return t;
         unique_lock<mutex> lock(m_mutex);
-        while (true) {
-            if (object * t = wait_any_check(task_list))
-                return t;
-            m_task_finished_cv.wait(lock);
+        if (object * t = wait_any_check(task_list))
+            return t;
+        // see `wait_for`
+        bool in_pool = g_current_task_object && g_current_task_object->m_imp.load(std::memory_order_relaxed)->m_prio <= LEAN_MAX_PRIO;
+        if (in_pool) {
+            m_blocked_std_workers++;
+            if (m_idle_std_workers == 0)
+                spawn_worker();
+            else
+                m_queue_cv.notify_one();
         }
+        object * t = nullptr;
+        m_task_finished_cv.wait(lock, [&]() { return (t = wait_any_check(task_list)) != nullptr; });
+        if (in_pool) {
+            m_blocked_std_workers--;
+        }
+        return t;
     }
 
     void deactivate_task(lean_task_object * t) {
