@@ -86,9 +86,9 @@ export RESERVOIR_API_URL="$URL/ok/api/v1"
 export ELAN_TOOLCHAIN=
 
 # The `Test` library transfers one bundle per module, each of which a
-# build unpacks into an olean, an ilean, and a C file
+# build unpacks into an olean, an ilean, a C file, and a C header
 NUM_ARTS=2
-NUM_REPLAY_ARTS=8
+NUM_REPLAY_ARTS=10
 
 # The `dep` package's library has a single module
 NUM_DEP_ARTS=1
