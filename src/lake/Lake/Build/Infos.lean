@@ -230,6 +230,9 @@ public abbrev leanArts (self : Module) :=
 @[inherit_doc cFacet] public abbrev c (self : Module) :=
   self.facetCore cFacet
 
+@[inherit_doc hFacet] public abbrev h (self : Module) :=
+  self.facetCore hFacet
+
 @[inherit_doc cFacet] public abbrev bc (self : Module) :=
   self.facetCore bcFacet
 
@@ -371,6 +374,10 @@ public abbrev irArts (self : LeanLib) : BuildInfo :=
 @[inherit_doc leanArtsFacet, deprecated "Use `elabArts` or `irArts` instead." (since := "2026-09-05")]
 public abbrev leanArts (self : LeanLib) : BuildInfo :=
   self.facetCore leanArtsFacet
+
+@[inherit_doc headersFacet]
+public abbrev headers (self : LeanLib) : BuildInfo :=
+  self.facetCore headersFacet
 
 @[inherit_doc staticFacet]
 public abbrev static (self : LeanLib) : BuildInfo :=

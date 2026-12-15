@@ -144,6 +144,15 @@ public abbrev pkg (self : Module) : Package :=
 @[inline] public def cFile (self : Module) : FilePath :=
   self.irPath "c"
 
+/-- The directory of the module's C header (see `Package.includeDir`). -/
+@[inline] public def hDir (self : Module) : FilePath :=
+  Lean.modToFilePath (self.pkg.includeDir / self.pkg.origName.toString (escape := false))
+    self.name.getPrefix ""
+
+/-- The C header declaring the module's C interface. -/
+@[inline] public def hFile (self : Module) : FilePath :=
+  self.hDir / self.fileName "h"
+
 @[inline] public def coExportFile (self : Module) : FilePath :=
   self.irPath "c.o.export"
 

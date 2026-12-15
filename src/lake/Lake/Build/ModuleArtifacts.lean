@@ -23,6 +23,7 @@ public structure ModuleOutputDescrs where
   irSig? : Option ArtifactDescr := none
   ir? : Option ArtifactDescr := none
   c? : Option ArtifactDescr := none
+  h? : Option ArtifactDescr := none
   bc? : Option ArtifactDescr := none
   ltar? : Option ArtifactDescr := none
 
@@ -45,6 +46,8 @@ public protected def ModuleOutputDescrs.toJson (self : ModuleOutputDescrs) : Jso
     obj := obj.insert "r" ir
   if let some c := self.c? then
     obj := obj.insert "c" c
+  if let some h := self.h? then
+    obj := obj.insert "h" h
   if let some bc := self.bc? then
     obj := obj.insert "b" bc
   if let some ltar := self.ltar? then
@@ -67,6 +70,7 @@ public protected def ModuleOutputDescrs.fromJson? (val : Json) : Except String M
     irSig? := ← obj.get? "rs"
     ir? := ← obj.get? "r"
     c? := ← obj.get? "c"
+    h? := ← obj.get? "h"
     bc? := ← obj.get? "b"
     ltar? := ← obj.get? "l"
   }
@@ -83,6 +87,7 @@ public structure ModuleOutputArtifacts where
   irSig? : Option Artifact := none
   ir? : Option Artifact := none
   c? : Option Artifact := none
+  h? : Option Artifact := none
   bc? : Option Artifact := none
   ltar? : Option Artifact := none
 
@@ -96,5 +101,6 @@ public def ModuleOutputArtifacts.descrs (arts : ModuleOutputArtifacts) : ModuleO
   irSig? := arts.irSig?.map (·.descr)
   ir? := arts.ir?.map (·.descr)
   c? := arts.c?.map (·.descr)
+  h? := arts.h?.map (·.descr)
   bc? := arts.bc?.map (·.descr)
   ltar? := arts.ltar?.map (·.descr)
