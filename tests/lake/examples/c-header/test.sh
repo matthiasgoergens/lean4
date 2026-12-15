@@ -6,7 +6,7 @@ set -euxo pipefail
 source ../../tests/common.sh
 
 ./clean.sh
-copy_to_work lakefile.lean Ffi.lean FfiIR.lean Main.lean c
+copy_to_work lakefile.lean Ffi.lean FfiIR.lean Other.lean Main.lean c
 
 FFI_H=.lake/build/include/cheader/Ffi.h
 FFI_IR_H=.lake/build/include/cheader/FfiIR.h
@@ -52,3 +52,9 @@ grep -F 'conflicting types for' build.out
 sed_i 's/uint64_t chdr_add(uint64_t a, uint64_t b)/uint32_t chdr_add(uint32_t a, uint32_t b)/' c/ffi.c
 $LAKE build
 test "$(.lake/build/bin/app)" = "$(printf '5\n6\n8')"
+
+# A header that starts including a generated header gets that one built first.
+test ! -e .lake/build/include/cheader/Other.h
+echo '#include <cheader/Other.h>' >> c/local.h
+$LAKE build
+grep -F 'uint64_t chdr_other(uint64_t);' .lake/build/include/cheader/Other.h

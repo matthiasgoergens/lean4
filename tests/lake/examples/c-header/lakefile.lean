@@ -11,6 +11,9 @@ package cheader
 
 lean_lib Ffi
 
+/-- Not needed by `app`; its header is built only once `c/local.h` includes it. -/
+lean_lib Other
+
 /-- Compiled through `leanir` (postponed code generation), which writes its header too. -/
 lean_lib FfiIR where
   leanOptions := #[⟨`compiler.postponeCompile, true⟩]

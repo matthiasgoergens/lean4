@@ -841,10 +841,11 @@ public def inputDir
 
 /--
 Parses the prerequisites of the first rule in a Makefile fragment, as written by `cc -MD` and
-`cc -M`: the target and `:` are dropped, `\`-newline continues a line, and `\ ` escapes a space.
+`cc -M`: the target and `:` are dropped, `\`-newline continues a line, `\ ` escapes a space, and
+`$$` is a `$`.
 -/
 public def parseMakeDeps (contents : String) : Array FilePath := Id.run do
-  let contents := contents.replace "\\\r\n" " " |>.replace "\\\n" " "
+  let contents := contents.replace "\\\r\n" " " |>.replace "\\\n" " " |>.replace "$$" "$"
   let some colon := contents.find? ": "
     | return #[]
   let mut deps : Array FilePath := #[]
@@ -890,7 +891,8 @@ Ensures that the C headers of Lean modules that `srcFile` includes are up to dat
 file it includes to the trace.
 
 The included files are those listed in `depFile` by the previous compilation (`-MD`). If that is
-missing or older than `srcFile`, they are found by running the preprocessor (`-M -MG`), which also
+missing, or older than `srcFile` or a file it lists (which may now include another header), they
+are found by running the preprocessor (`-M -MG`), which also
 lists generated headers that do not exist yet.  This includes system headers, because GCC's `-MM`
 takes a missing `<pkg/Mod.h>` for one and leaves it out.
 -/
@@ -903,11 +905,7 @@ def trackIncludes
       cmd := compiler.toString
       args := #["-M", "-MG", "-MF", depFile.toString, srcFile.toString] ++ args
     }
-  let upToDate ← do
-    if (← depFile.pathExists) then
-      pure (compare (← getMTime srcFile) (← getMTime depFile) != .gt)
-    else pure false
-  unless upToDate do discover
+  unless ← depFileUpToDate srcFile depFile do discover
   let mut deps := parseMakeDeps (← IO.FS.readFile depFile)
   -- A header that did not exist yet hid the files it includes, so ask again once it does.
   if ← fetchHeaders deps then
@@ -918,6 +916,16 @@ def trackIncludes
     if (← dep.pathExists) then
       addTrace (← computeTrace dep)
 where
+  /-- Whether `depFile` exists and is not older than `srcFile` or any file it lists. -/
+  depFileUpToDate (srcFile depFile : FilePath) : JobM Bool := do
+    unless ← depFile.pathExists do return false
+    let depMTime ← getMTime depFile
+    let isNewer (file : FilePath) : JobM Bool := do
+      if ← file.pathExists then
+        return compare (← getMTime file) depMTime == .gt
+      return false
+    if ← isNewer srcFile then return false
+    (parseMakeDeps (← IO.FS.readFile depFile)).allM fun dep => return !(← isNewer dep)
   /-- Builds the module headers among `deps`; returns whether any of them did not exist before. -/
   fetchHeaders (deps : Array FilePath) : JobM Bool :=
     deps.foldlM (init := false) fun missing dep => do
