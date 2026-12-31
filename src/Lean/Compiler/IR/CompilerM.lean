@@ -119,7 +119,8 @@ builtin_initialize declMapExt : SimplePersistentEnvExtension Decl DeclMap ←
 /--
 `DeclInfo.sorryDep?` of the public declarations of a module, whose IR is not exported with their
 body and info (see `declMapExt`). This lets importing modules propagate `sorry` dependencies of
-compiled code without loading the full IR.
+compiled code without loading the full IR. `[init]` declarations are left out: their value does not
+come from their body, and importing modules may not see the attribute.
 -/
 builtin_initialize sorryDepExt : SimplePersistentEnvExtension (Name × Name) (NameMap Name) ←
   registerSimplePersistentEnvExtension {
@@ -128,7 +129,7 @@ builtin_initialize sorryDepExt : SimplePersistentEnvExtension (Name × Name) (Na
     exportEntriesFnEx? := some fun env _ entries =>
       -- Non-module files export the full IR.
       .uniform <| if env.header.isModule then
-        entries.toArray.filter (Compiler.LCNF.isDeclPublic env ·.1)
+        entries.toArray.filter (fun (f, _) => Compiler.LCNF.isDeclPublic env f && !hasInitAttr env f)
           |>.qsort (fun a b => Name.quickLt a.1 b.1)
       else #[]
     asyncMode     := .sync

@@ -1,0 +1,24 @@
+name = "sorry_init"
+
+[[lean_lib]]
+name = "Bad"
+precompileModules = true
+
+[[lean_lib]]
+name = "Main"
+
+[[lean_lib]]
+name = "ModuleBad"
+precompileModules = true
+
+[[lean_exe]]
+name = "use"
+root = "Use"
+
+[[lean_exe]]
+name = "useModule"
+root = "UseModule"
+
+[[lean_exe]]
+name = "usePrivate"
+root = "UsePrivate"
