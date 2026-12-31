@@ -1,31 +1,32 @@
 # Constants that depend on `sorry` must not be evaluated when their module is initialized, only when
-# they are used, including from other modules (#1388).
+# they are used, including from other modules and from interpreted code (#1388).
 
 rm -rf .lake
-lake build
 
-# Loading a library with such constants into `lean`
-capture lake lean Pair.lean
-check_out_contains "2"
+# Loads the shared library of `Bad` into `lean`
+run lake build Main
 
-# The interpreter cannot use their native symbols
-capture_fail lake lean Run.lean -- --run Run.lean
-check_out_contains "start"
-check_out_contains "uses 'sorry' and/or contains errors"
+run lake build use useModule usePrivate
 
-capture ./.lake/build/bin/unused
-check_out_contains "hello"
-
+# $1 is a command that runs `main` of one of the modules. The remaining arguments are the constants for
+# which it must panic.
 function check_uses {
-  exe="$1"; shift
-  capture "./.lake/build/bin/$exe"
+  run_main="$1"; shift
+  capture $run_main
+  check_out_contains "42 [0, 1, 2] 8 64 0.500000 43 5"
   check_out_contains "end"
   for const in "$@"; do
-    capture_fail "./.lake/build/bin/$exe" "$const"
-    check_out_contains "start"
+    capture_fail $run_main "$const"
+    check_out_contains "42 [0, 1, 2] 8 64 0.500000 43 5"
     check_out_contains "INTERNAL PANIC: executed 'sorry'"
   done
 }
 
-check_uses used bad badUInt8 derived
-check_uses usedModule moduleBad privateBad getPrivateBad
+check_uses "./.lake/build/bin/use" bad moduleBad
+check_uses "./.lake/build/bin/useModule" moduleBad inlinePrivateBad
+check_uses "./.lake/build/bin/usePrivate" privateBad
+
+# Interpreted code reads the constants from the shared libraries of `Bad` and `ModuleBad`
+check_uses "lake lean Use.lean -- --run Use.lean" bad moduleBad
+check_uses "lake lean UseModule.lean -- --run UseModule.lean" moduleBad inlinePrivateBad
+check_uses "lake lean UsePrivate.lean -- --run UsePrivate.lean" privateBad

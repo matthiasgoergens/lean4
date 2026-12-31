@@ -458,16 +458,19 @@ where
   mkHeader {α : Type} [ToString α] (csSz : α) (other : Nat) (tag : Nat) : String :=
     s!"\{.m_rc = 0, .m_cs_sz = {csSz}, .m_other = {other}, .m_tag = {tag}}"
 
+/-- A prefix, as a suffix would clash with other declarations: `x.once` is mangled to `l_x_once`. -/
 def toOnceTokenName (cppBaseName : String) : String :=
-  s!"{cppBaseName}_once"
+  s!"_once_{cppBaseName}"
 
 /--
 Whether `sig` is a constant that depends on `sorry` and must therefore be initialized on first use:
 evaluating it in the module initializer would abort programs that never use it.
 
 Importing modules read such a constant through its once cell as well, so this must give the same
-answer there. Constants with an `[init]` declaration are set by it, and `[export]`ed ones may be read
-by foreign code that does not know about the cell.
+answer there. The interpreter instead checks whether the cell's symbol exists.
+
+Constants with an `[init]` declaration are set by it, and `[export]`ed ones may be read by foreign
+code that does not know about the cell.
 -/
 def isLazySorryConst (sig : Signature .impure) : EmitM Bool := do
   let env ← getEnv

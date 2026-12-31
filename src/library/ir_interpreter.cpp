@@ -484,7 +484,21 @@ struct native_symbol_cache_entry {
     // true iff we chose the boxed version of a function where the IR uses the unboxed version
     bool m_boxed;
     prim_kind m_prim = prim_kind::none;
+    // Once cell and initializer of a constant that native code initializes on first use (see
+    // `isLazySorryConst` in `EmitC.lean`), else `nullptr`. `m_addr` must then be read through them.
+    lean_once_cell_t * m_once = nullptr;
+    void * m_init = nullptr;
 };
+
+/** \brief Read the native constant at `e.m_addr`, which has type `T`, initializing it first if it has a once cell.
+    `once` is the `lean_*_once` function for `T`. */
+template<typename T>
+T read_native_constant(native_symbol_cache_entry const & e, T (*once)(T * loc, lean_once_cell_t * tok, T (*init)(void))) {
+    T * addr = static_cast<T *>(e.m_addr);
+    if (!e.m_once)
+        return *addr;
+    return once(addr, e.m_once, reinterpret_cast<T (*)(void)>(e.m_init));
+}
 
 // Caches native symbol lookup successes _and_ failures; we assume no native code is loaded or
 // unloaded after the interpreter is first invoked, so this can be a global cache.
@@ -1106,15 +1120,15 @@ private:
                 if (void *p = lookup_symbol_in_cur_exe(mangled.data())) {
                     // if there is no boxed version, there are no unboxed parameters, so use default version
                     e_new.m_native.m_addr = p;
-                }
-            }
-            // The symbol of a constant that depends on `sorry` holds no value until native code first uses
-            // the constant (see `isLazySorryConst` in `EmitC.lean`), so we must not read it.
-            bool is_const = decl_params(e_new.m_decl).size() == 0;
-            if (e_new.m_native.m_addr && is_const && !has_init_attribute(m_env, e_new.m_mod, fn)) {
-                if (optional<name> decl_with_sorry = get_sorry_dep_at(m_env, e_new.m_mod, fn)) {
-                    throw exception(sstream() << "cannot evaluate code because '" << *decl_with_sorry
-                        << "' uses 'sorry' and/or contains errors");
+                    if (decl_params(e_new.m_decl).size() == 0) {
+                        std::string once = std::string("_once_") + mangled.data();
+                        if (void * p_once = lookup_symbol_in_cur_exe(once.c_str())) {
+                            std::string init = std::string("_init_") + mangled.data();
+                            e_new.m_native.m_once = static_cast<lean_once_cell_t *>(p_once);
+                            e_new.m_native.m_init = lookup_symbol_in_cur_exe(init.c_str());
+                            lean_always_assert(e_new.m_native.m_init);
+                        }
+                    }
                 }
             }
         }
@@ -1163,20 +1177,21 @@ private:
             // we can assume that all native code has been initialized (see e.g. `evalConst`)
 
             // constants do not have boxed wrappers, but we'll survive
+            native_symbol_cache_entry const & n = e.m_native;
             switch (t) {
-                case type::Float: return value::from_float(*static_cast<double *>(e.m_native.m_addr));
-                case type::Float32: return value::from_float32(*static_cast<float *>(e.m_native.m_addr));
-                case type::UInt8: return *static_cast<uint8 *>(e.m_native.m_addr);
-                case type::UInt16: return *static_cast<uint16 *>(e.m_native.m_addr);
-                case type::UInt32: return *static_cast<uint32 *>(e.m_native.m_addr);
-                case type::UInt64: return *static_cast<uint64 *>(e.m_native.m_addr);
-                case type::USize: return *static_cast<size_t *>(e.m_native.m_addr);
+                case type::Float: return value::from_float(read_native_constant(n, lean_float_once));
+                case type::Float32: return value::from_float32(read_native_constant(n, lean_float32_once));
+                case type::UInt8: return read_native_constant(n, lean_uint8_once);
+                case type::UInt16: return read_native_constant(n, lean_uint16_once);
+                case type::UInt32: return read_native_constant(n, lean_uint32_once);
+                case type::UInt64: return read_native_constant(n, lean_uint64_once);
+                case type::USize: return read_native_constant(n, lean_usize_once);
                 case type::Object:
                 case type::Tagged:
                 case type::TObject:
                 case type::Irrelevant:
                 case type::Void:
-                    return *static_cast<object **>(e.m_native.m_addr);
+                    return read_native_constant(n, lean_obj_once);
                 case type::Struct:
                 case type::Union:
                     throw exception("not implemented yet");
