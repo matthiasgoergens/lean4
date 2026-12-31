@@ -24,6 +24,7 @@ private def isValidCppName : Name → Bool
 /--
 Exports a function under the provided unmangled symbol name. This can be used to refer to Lean
 functions from other programming languages like C.
+Attach `@[export]` to the declaration so the compiler knows the calling convention.
 
 Example:
 ```
@@ -55,14 +56,20 @@ builtin_initialize exportAttr : ParametricAttribute Name ←
   registerParametricAttribute {
     name := `export,
     descr := "name to be used by code generators",
-    getParam := fun _ stx => do
+    -- At this point only a retroactive application can name an existing declaration.
+    applicationTime := .beforeElaboration
+    getParam := fun declName stx => do
+      let env ← withoutExporting getEnv
+      if let some asyncDecl := env.asyncPrefix? then
+        throwError "Cannot apply `[export]` during asynchronous elaboration of `{.ofConstName asyncDecl}`"
+      if env.contains declName then
+        throwError "The `[export]` attribute must be attached to the declaration of `{.ofConstName declName}`"
       let exportName ← Attribute.Builtin.getId stx
       unless isValidCppName exportName do
         throwError "Invalid `export` function name: `{exportName}` is not a valid C++ identifier"
       return exportName
   }
 
-@[export lean_get_export_name_for]
 def getExportNameFor? (env : Environment) (n : Name) : Option Name :=
   exportAttr.getParam? env n
 

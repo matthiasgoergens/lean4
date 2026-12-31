@@ -54,11 +54,15 @@ def getContext : ContextAsync CancellationContext :=
   fun ctx => pure ctx
 
 /--
-Checks if the current context is cancelled. Returns `true` if the context (or any ancestor) has been cancelled.
+Checks if the current context is cancelled. Returns `true` if the context (or any ancestor) has been cancelled,
+or if `IO.checkCanceled` holds, for example once the program is finishing: the contexts are only cancelled once
+the operations that the end of the program cancels have failed, which waits for computing tasks.
 Long-running operations should periodically check this and exit gracefully when cancelled.
 -/
 @[inline]
 def isCancelled : ContextAsync Bool := do
+  if ← IO.checkCanceled then
+    return true
   let ctx ← getContext
   ctx.isCancelled
 
@@ -174,29 +178,37 @@ def disown (action : ContextAsync α) (prio := Task.Priority.default) : ContextA
 /--
 Runs all computations concurrently and returns the result of the first to complete, which is an
 exception if that computation failed. Each computation runs in its own child context; once the first
-completes, all of these contexts are cancelled.
+completes, or if iterating `xs` throws, all of these contexts are cancelled. Throws an error if `xs`
+is empty.
 -/
 def raceAll [ForM ContextAsync c (ContextAsync α)] (xs : c)
     (prio := Task.Priority.default) : ContextAsync α := do
   let raceCtx ← (← getContext).fork
   let promise ← IO.Promise.new
+  let isEmpty ← IO.mkRef true
 
-  ForM.forM xs fun x => do
-    let ctx ← raceCtx.fork
-    let task ← async (x ctx) prio
+  try
+    ForM.forM xs fun x => do
+      isEmpty.set false
+      let ctx ← raceCtx.fork
+      let task ← async (x ctx) prio
 
-    -- Not `ContextAsync.background`, whose own child context would stay alive until a losing
-    -- computation that ignores cancellation finishes.
-    Async.background (prio := prio) do
-      try
-        let result ← await task
-        promise.resolve (.ok result)
-      catch e =>
-        discard $ promise.resolve (.error e)
+      -- Not `ContextAsync.background`, whose own child context would stay alive until a losing
+      -- computation that ignores cancellation finishes.
+      Async.background (prio := prio) do
+        try
+          let result ← await task
+          promise.resolve (.ok result)
+        catch e =>
+          discard $ promise.resolve (.error e)
 
-  let result ← await promise
-  raceCtx.cancel .cancel
-  Async.ofExcept result
+    if ← isEmpty.get then
+      throw <| .userError "ContextAsync.raceAll requires at least one computation"
+
+    let result ← await promise
+    Async.ofExcept result
+  finally
+    raceCtx.cancel .cancel
 
 /--
 Launches a `ContextAsync` computation as an asynchronous task with a forked child context.
@@ -219,7 +231,7 @@ instance : Monad ContextAsync where
   bind x f := fun ctx => x ctx >>= fun a => f a ctx
 
 instance : MonadLift IO ContextAsync where
-  monadLift x := fun _ => Async.ofIOTask (Task.pure <$> x)
+  monadLift x := fun _ => EAsync.lift x
 
 instance : MonadLift BaseIO ContextAsync where
   monadLift x := fun _ => liftM (m := Async) x
@@ -248,6 +260,21 @@ protected def forIn {β : Type} (init : β) (f : Unit → β → ContextAsync (F
 
 instance : ForIn ContextAsync Lean.Loop Unit where
   forIn _ := ContextAsync.forIn
+
+instance : ForIn ContextAsync (List α) α where
+  forIn xs init f := fun ctx => forIn (m := Async) xs init (fun a b => f a b ctx)
+
+instance : ForIn ContextAsync (Array α) α where
+  forIn xs init f := fun ctx => forIn (m := Async) xs init (fun a b => f a b ctx)
+
+instance : ForIn ContextAsync Std.Legacy.Range Nat where
+  forIn r init f := fun ctx => forIn (m := Async) r init (fun a b => f a b ctx)
+
+instance : ForIn ContextAsync (Std.Rco Nat) Nat where
+  forIn r init f := fun ctx => forIn (m := Async) r init (fun a b => f a b ctx)
+
+instance : ForIn ContextAsync (Std.Rio Nat) Nat where
+  forIn r init f := fun ctx => forIn (m := Async) r init (fun a b => f a b ctx)
 
 /--
 Runs two computations concurrently and returns the result of the first to complete. Each computation

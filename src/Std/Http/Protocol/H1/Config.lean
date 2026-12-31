@@ -40,7 +40,7 @@ structure Config where
 
   /--
   Maximum aggregate byte size of all header field lines in a single message
-  (name + value bytes plus 4 bytes per line for `: ` and `\r\n`). Default: 64 KiB.
+  (each line as received, with its whitespace and line ending). Default: 64 KiB.
   -/
   maxHeaderBytes : Nat := 65536
 
@@ -133,6 +133,14 @@ structure Config where
   this limit, so the total wire bytes consumed by the body cannot exceed this value.
   -/
   maxBodySize : Nat := 64 * 1024 * 1024
+
+  /--
+  Upper bound on the unread body input the reader keeps in memory at once, on top of its header,
+  start-line and chunk-line allowances. `none` uses `maxBodySize`. Set it when `maxBodySize` is
+  large on purpose, as for a client streaming a download of any length, so that input buffered
+  ahead of a slow reader stays bounded.
+  -/
+  maxBufferedBodyBytes : Option Nat := none
 
   /--
   Maximum length of reason phrase (default: 512 bytes).

@@ -96,7 +96,7 @@ where
           { m with
             map := m.map.insert (.decl decl.name) (initParamsIfNotExported exported decl.params),
             annotatedBorrows := decl.params.foldl (init := m.annotatedBorrows) fun acc p =>
-              if p.borrow then acc.insert p.fvarId else acc
+              if p.borrow && p.type.isPossibleRef then acc.insert p.fvarId else acc
           }
         goCode decl.name code
       | .extern .. => return ()
@@ -106,7 +106,7 @@ where
 
   initParamsIfNotExported (exported : Bool) (ps : Array (Param .impure)) : Array (Param .impure) :=
     if exported then
-      ps.map ({ · with borrow := false })
+      ps.map fun p => { p with borrow := p.borrow && p.type.isPossibleRef }
     else
       initParams ps
 
@@ -122,8 +122,8 @@ where
       goCode declName decl.value
       goCode declName k
     | .cases cs => cs.alts.forM (·.forCodeM (goCode declName))
-    | .let _ k | .uset _ _ _ k _ | .sset _ _ _ _ _ k _ => goCode declName k
-    | .return .. | .jmp .. | .unreach .. => return ()
+    | .letValues _ _ _ k | .let _ k | .uset _ _ _ k _ | .sset _ _ _ _ _ k _ => goCode declName k
+    | .returnValues .. | .return .. | .jmp .. | .unreach .. => return ()
     | .inc .. | .dec .. | .setTag .. | .del .. | .oset .. => unreachable!
 
 /--
@@ -152,38 +152,9 @@ where
       let decl ← decl.update decl.type ps (← go declName decl.value)
       return code.updateFun! decl (← go declName k)
     | .cases cs => return code.updateAlts! <| ← cs.alts.mapMonoM (·.mapCodeM (go declName))
-    | .let _ k | .uset _ _ _ k _ | .sset _ _ _ _ _ k _ => return code.updateCont! (← go declName k)
-    | .return .. | .jmp .. | .unreach .. => return code
+    | .letValues _ _ _ k | .let _ k | .uset _ _ _ k _ | .sset _ _ _ _ _ k _ => return code.updateCont! (← go declName k)
+    | .returnValues .. | .return .. | .jmp .. | .unreach .. => return code
     | .inc .. | .dec .. | .setTag .. | .oset .. | .del .. => unreachable!
-
-structure Ctx where
-  /--
-  The SCC we are analyzing.
-  -/
-  decls : Array (Decl .impure)
-  /--
-  The declaration that we are currently working inside of.
-  -/
-  currDecl : Name := default
-  /--
-  The set of all function parameters in scope. This is used to implement the heuristic at
-  `ownArgsUsingParams`.
-  -/
-  paramSet : FVarIdSet := {}
-
-structure State where
-  /--
-  Set of variables that must be owned.
-  -/
-  owned : FVarIdHashSet := {}
-  modified : Bool := false
-  paramMap : ParamMap
-
-abbrev InferM := ReaderT Ctx <| StateRefT State CompilerM
-
-instance : MonadScope InferM where
-  getScope := return (← read).paramSet
-  withScope f mx := withReader (fun ctx => { ctx with paramSet := f ctx.paramSet }) mx
 
 /--
 Reasons why a variable is marked as owned during borrow inference.
@@ -195,6 +166,7 @@ inductive OwnReason where
   | constructorResult (resultFVar : FVarId)
   /-- Parameter packed into a constructor. -/
   | constructorArg (resultFVar : FVarId)
+  | returnValue
   /-- Forward ownership propagation through `oproj`. -/
   | forwardProjectionProp (resultFVar : FVarId)
   /-- Backward ownership propagation through `oproj`. -/
@@ -218,11 +190,45 @@ inductive OwnReason where
   /-- Annotated as an owned parameter (currently only triggerable through `@[export]`)-/
   | ownedAnnotation
 
+structure Ctx where
+  /--
+  The SCC we are analyzing.
+  -/
+  decls : Array (Decl .impure)
+  /--
+  The declaration that we are currently working inside of.
+  -/
+  currDecl : Name := default
+  /--
+  The set of all function parameters in scope. This is used to implement the heuristic at
+  `ownArgsUsingParams`.
+  -/
+  paramSet : FVarIdSet := {}
+
+structure State where
+  /--
+  Set of variables that must be owned.
+  -/
+  owned : FVarIdHashSet := {}
+  modified : Bool := false
+  paramMap : ParamMap
+  /--
+  User-annotated borrowed variables that must be owned due to safety.
+  -/
+  overriddenAnnotations : Std.HashMap FVarId OwnReason := {}
+
+abbrev InferM := ReaderT Ctx <| StateRefT State CompilerM
+
+instance : MonadScope InferM where
+  getScope := return (← read).paramSet
+  withScope f mx := withReader (fun ctx => { ctx with paramSet := f ctx.paramSet }) mx
+
 def OwnReason.toString (reason : OwnReason) : CompilerM String := do
   PP.run do
     match reason with
     | .resetReuse resultFVar => return s!"used in reset reuse {← PP.ppFVar resultFVar}"
     | .constructorResult resultFVar => return s!"result of ctor call {← PP.ppFVar resultFVar}"
+    | .returnValue => return "component of a multiple return"
     | .constructorArg resultFVar => return s!"argument to constructor call {← PP.ppFVar resultFVar}"
     | .forwardProjectionProp resultFVar => return s!"fwd projection propagation {← PP.ppFVar resultFVar}"
     | .backwardProjectionProp resultFVar => return s!"bkwd projection propagation {← PP.ppFVar resultFVar}"
@@ -245,7 +251,7 @@ def OwnReason.isForced (reason : OwnReason) : Bool :=
   match reason with
   -- All of these reasons propagate through ABI decisions and can thus safely be ignored as they
   -- will be accounted for by the reference counting pass.
-  | .constructorArg .. | .functionCallArg .. | .fvarCall .. | .partialApplication ..
+  | .returnValue | .constructorArg .. | .functionCallArg .. | .fvarCall .. | .partialApplication ..
   | .jpArgPropagation ..
   -- forward propagation can never affect a user-annotated parameter
   | .forwardProjectionProp ..
@@ -263,9 +269,10 @@ def OwnReason.isForced (reason : OwnReason) : Bool :=
 /--
 Infer the borrowing annotations in a SCC through dataflow analysis.
 -/
-partial def infer (decls : Array (Decl .impure)) : CompilerM ParamMap := do
-  let (_, map) ← go |>.run { decls } |>.run { paramMap := ← mkInitParamMap decls }
-  return map.paramMap
+partial def infer (decls : Array (Decl .impure)) :
+    CompilerM (ParamMap × Std.HashMap FVarId OwnReason) := do
+  let (_, s) ← go |>.run { decls } |>.run { paramMap := ← mkInitParamMap decls }
+  return (s.paramMap, s.overriddenAnnotations)
 where
   go : InferM Unit := do
     for (_, params) in (← get).paramMap.map do
@@ -293,6 +300,8 @@ where
         trace[Compiler.inferBorrow] "user annotation blocked owning {← PP.run <| PP.ppFVar fvarId}: {← reason.toString}"
       else
         trace[Compiler.inferBorrow] "own {← PP.run <| PP.ppFVar fvarId}: {← reason.toString}"
+        if (← get).paramMap.annotatedBorrows.contains fvarId then
+          modify fun s => { s with overriddenAnnotations := s.overriddenAnnotations.insert fvarId reason }
         modify fun s => { s with owned := s.owned.insert fvarId, modified := true }
 
   ownArg (reason : OwnReason) (a : Arg .impure) : InferM Unit := do
@@ -333,7 +342,8 @@ where
     | some ps => return ps
     | none =>
       let .decl fn := k | unreachable!
-      let some sig ← getImpureSignature? fn | throwError "Failed to find LCNF signature for {fn}"
+      let some sig ← getImpureSignature? fn | throwError "Failed to find LCNF signature for `{.ofConstName fn}`; \
+        its module may have been built with `meta.restrict`, which disables code generation"
       return sig.params
 
   /-- For each ps[i], if ps[i] is owned, then mark args[i] as owned. -/
@@ -343,6 +353,13 @@ where
       let arg := args[i]
       let p := ps[i]!
       unless p.borrow || p.type.isScalar do ownArg reason arg
+
+  isScalarFVar (fvarId : FVarId) : CompilerM Bool := do
+    if let some decl := (← findLetDecl? (pu := .impure) fvarId) then
+      if let .fap f .. := decl.value then
+        let some sig := (← getImpureSignature? f) | throwError m!"Signature missing for {f}"
+        return sig.type.isScalar
+    return (← getType fvarId).isScalar
 
   /-- For each args[i], if args[i] is owned, then mark ps[i] as owned.
      We use this action to preserve tail calls. That is, if we have
@@ -355,7 +372,13 @@ where
       let arg := args[i]
       let p := ps[i]!
       if let .fvar x := arg then
+        -- Simple ownedness propagation
         if (← isOwned x) then ownFVar p.fvarId reason
+        /-
+        If `x` is scalar and `p` is an object boxing is going to insert a fresh allocation right
+        before this call that ends up "being owned".
+        -/
+        if (← isScalarFVar x) && p.type.isPossibleRef then ownFVar p.fvarId reason
 
 
   /-- Mark `args[i]` as owned if it is one of the parameters that are currently in scope.
@@ -368,17 +391,17 @@ where
      ret z
      ```
   -/
-  ownArgsIfParam (z : FVarId) (args : Array (Arg .impure)) : InferM Unit := do
+  ownArgsIfParam (reason : OwnReason) (args : Array (Arg .impure)) : InferM Unit := do
     for arg in args do
       if let .fvar x := arg then
         if (← read).paramSet.contains x then
-          ownFVar x (.constructorArg z)
+          ownFVar x reason
 
   collectLetValue (decl : LetDecl .impure) : InferM Unit := do
     let z := decl.fvarId
     match decl.value with
     | .reset _ x => ownFVar z (.resetReuse z); ownFVar x (.resetReuse z)
-    | .reuse x _ _ args => ownFVar z (.resetReuse z); ownFVar x (.resetReuse z); ownArgsIfParam z args
+    | .reuse x _ _ args => ownFVar z (.resetReuse z); ownFVar x (.resetReuse z); ownArgsIfParam (.constructorArg z) args
     | .oproj _ x _ =>
       if ← isOwned x then ownFVar z (.forwardProjectionProp z)
       if ← isOwned z then ownFVar x (.backwardProjectionProp z)
@@ -388,7 +411,7 @@ where
         if ← isOwned parent then ownFVar z (.forwardProjectionProp z)
     | .fap ``Array.get!Internal args =>
       if let .fvar parent := args[1]! then
-        if ← isOwned parent then ownFVar z (.forwardProjectionProp z)
+        if ← isOwned parent <||> isScalarFVar parent then ownFVar z (.forwardProjectionProp z)
       if let .fvar parent := args[2]! then
         if ← isOwned parent then ownFVar z (.forwardProjectionProp z)
     | .fap ``Array.uget args =>
@@ -403,7 +426,7 @@ where
         ownArgsUsingParams args ps (.functionCallArg z)
     | .ctor i args =>
       if !i.isScalar then
-        ownFVar z (.constructorResult z); ownArgsIfParam z args
+        ownFVar z (.constructorResult z); ownArgsIfParam (.constructorArg z) args
     | .fvar x args =>
       ownFVar z (.functionCallResult z); ownFVar x (.fvarCall z); ownArgs (.fvarCall z) args
     | .pap _ args => ownFVar z (.functionCallResult z); ownArgs (.partialApplication z) args
@@ -432,6 +455,14 @@ where
       collectCode k
       collectLetValue decl
       preserveTailCall decl.fvarId decl.value k
+    | .letValues results f args k =>
+      collectCode k
+      let ps ← getParamInfo (.decl f)
+      for p in results do
+        ownFVar p.fvarId (.functionCallResult p.fvarId)
+      ownArgsUsingParams args ps (.functionCallArg results[0]!.fvarId)
+      if (← read).currDecl == f && k.isReturnOfValues results then
+        ownParamsUsingArgs args ps (.tailCallPreservation f)
     | .jmp jpId args =>
       let ctx ← read
       let ps ← getParamInfo (.jp ctx.currDecl jpId)
@@ -439,17 +470,31 @@ where
       ownParamsUsingArgs args ps (.jpTailCallPreservation jpId)
     | .cases cs => cs.alts.forM (·.forCodeM collectCode)
     | .uset _ _ _ k _ | .sset _ _ _ _ _ k _ => collectCode k
+    | .returnValues args => ownArgsIfParam .returnValue args
     | .return .. | .unreach .. => return ()
     | .inc .. | .dec .. | .setTag .. | .oset .. | .del .. => unreachable!
 
+
+/--
+If the borrow signature of an `@[export]` function does not match its borrow annotations reject it.
+-/
+def checkExportAnnotations (decls : Array (Decl .impure))
+    (overridden : Std.HashMap FVarId OwnReason) : CompilerM Unit := do
+  for decl in decls do
+    unless isExport (← getEnv) decl.name do continue
+    for p in decl.params do
+      if let some reason := overridden[p.fvarId]? then
+        throwError m!"Declaration {decl.name} is marked as `export` and its parameter \
+          `{p.binderName}` is annotated as borrowed, but it must be owned: {← reason.toString}"
 
 public def inferBorrow : Pass where
   phase := .impure
   phaseOut := .impure
   name := `inferBorrow
   run decls := do
-    let map ← infer decls
+    let (map, overridden) ← infer decls
     let decls ← apply decls map
+    checkExportAnnotations decls overridden
     decls.forM (·.saveImpure)
     return decls
 

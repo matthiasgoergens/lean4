@@ -421,10 +421,10 @@ v_r_87_ = lean_box(v_res_86_);
 return v_r_87_;
 }
 }
-LEAN_EXPORT uint64_t l_Lean_Cadical_Internal_instHashableStatus_hash(uint8_t v_x_88_){
+LEAN_EXPORT uint64_t l_Lean_Cadical_Internal_instHashableStatus_hash(uint8_t v_t_88_){
 _start:
 {
-switch(v_x_88_)
+switch(v_t_88_)
 {
 case 0:
 {
@@ -438,21 +438,22 @@ uint64_t v___x_90_;
 v___x_90_ = 1ULL;
 return v___x_90_;
 }
-default: 
+case 2:
 {
 uint64_t v___x_91_; 
 v___x_91_ = 2ULL;
 return v___x_91_;
 }
+default: LEAN_UNREACHABLE();
 }
 }
 }
-LEAN_EXPORT lean_object* l_Lean_Cadical_Internal_instHashableStatus_hash___boxed(lean_object* v_x_92_){
+LEAN_EXPORT lean_object* l_Lean_Cadical_Internal_instHashableStatus_hash___boxed(lean_object* v_t_92_){
 _start:
 {
-uint8_t v_x_40__boxed_93_; uint64_t v_res_94_; lean_object* v_r_95_; 
-v_x_40__boxed_93_ = lean_unbox(v_x_92_);
-v_res_94_ = l_Lean_Cadical_Internal_instHashableStatus_hash(v_x_40__boxed_93_);
+uint8_t v_t_boxed_93_; uint64_t v_res_94_; lean_object* v_r_95_; 
+v_t_boxed_93_ = lean_unbox(v_t_92_);
+v_res_94_ = l_Lean_Cadical_Internal_instHashableStatus_hash(v_t_boxed_93_);
 v_r_95_ = lean_box_uint64(v_res_94_);
 return v_r_95_;
 }
@@ -521,7 +522,7 @@ v___y_121_ = v___x_141_;
 goto v___jp_120_;
 }
 }
-default: 
+case 2:
 {
 lean_object* v___x_142_; uint8_t v___x_143_; 
 v___x_142_ = lean_unsigned_to_nat(1024u);
@@ -541,6 +542,7 @@ v___y_128_ = v___x_145_;
 goto v___jp_127_;
 }
 }
+default: LEAN_UNREACHABLE();
 }
 v___jp_113_:
 {
@@ -643,12 +645,13 @@ uint32_t v___x_160_;
 v___x_160_ = lean_uint32_once(&l_Lean_Cadical_Internal_Status_toInt32___closed__1, &l_Lean_Cadical_Internal_Status_toInt32___closed__1_once, _init_l_Lean_Cadical_Internal_Status_toInt32___closed__1);
 return v___x_160_;
 }
-default: 
+case 2:
 {
 uint32_t v___x_161_; 
 v___x_161_ = lean_uint32_once(&l_Lean_Cadical_Internal_Status_toInt32___closed__2, &l_Lean_Cadical_Internal_Status_toInt32___closed__2_once, _init_l_Lean_Cadical_Internal_Status_toInt32___closed__2);
 return v___x_161_;
 }
+default: LEAN_UNREACHABLE();
 }
 }
 }

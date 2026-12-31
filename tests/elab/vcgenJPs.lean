@@ -274,6 +274,7 @@ theorem wide_triple : ⦃ fun _ => True ⦄ wide x ⦃ fun r => ⌜r > 1⌝ ⦄ 
 trace: case vc1
 b : Nat → Bool
 s₀ s✝¹ : Nat
+a✝ : s✝¹ = s₀
 x✝ : PUnit
 s✝ : Nat
 h✝¹ : ∃ z, s✝ = s₀ + z ∧ (b 0 = true ∧ z = 1 ∨ ¬b 0 = true ∧ z = 2)
@@ -283,6 +284,7 @@ h✝ : b 1 = true
 case vc2
 b : Nat → Bool
 s₀ s✝¹ : Nat
+a✝ : s✝¹ = s₀
 x✝ : PUnit
 s✝ : Nat
 h✝¹ : ∃ z, s✝ = s₀ + z ∧ (b 0 = true ∧ z = 1 ∨ ¬b 0 = true ∧ z = 2)
@@ -420,3 +422,86 @@ set_option maxHeartbeats 20000 in
 example : ⦃ fun _ => True ⦄ pickChain c 16 ⦃ fun r _ => r ≤ 32 ⦄ := by
   simp only [pickChain, pick]
   vcgen +jp with finish
+
+/-! A jump passes `r`, and the hypothesis `r = n` from the postcondition of `peek` rewrites the value
+in the join point's precondition to `n`. -/
+
+def peek : StateM Nat Nat := get
+
+@[spec] theorem peek_spec (n : Nat) : ⦃ fun s => s = n ⦄ peek ⦃ fun r s => r = n ∧ s = n ⦄ := by
+  vcgen [peek] with finish
+
+def pickPeek (b : Bool) : StateM Nat Nat := do
+  let r ← peek
+  let mut y := 0
+  if b then y := r
+  return y
+
+/--
+trace: case vc1
+b : Bool
+n s✝² : Nat
+a✝ : s✝² = n
+r s✝¹ : Nat
+left✝ : r = n
+right✝ : s✝¹ = n
+x✝¹ : PUnit
+x✝ s✝ : Nat
+h✝ : s✝ = n ∧ (b = true ∧ x✝ = n ∨ ¬b = true ∧ x✝ = 0)
+⊢ x✝ = 0 ∨ x✝ = n
+---
+warning: declaration uses `sorry`
+-/
+#guard_msgs in
+example (b : Bool) (n : Nat) : ⦃ fun s => s = n ⦄ pickPeek b ⦃ fun r _ => r = 0 ∨ r = n ⦄ := by
+  vcgen +jp [pickPeek]
+  trace_state
+  all_goals sorry
+
+/-! `vcgen` eta-reduces `fun x => storeAt v x`, the join point of `store_partial_app`, to the partial
+application `storeAt v`. -/
+
+def storeAt (v x : Nat) : StateM Nat Unit := do
+  set (v + x)
+  set (v + x + 1)
+
+def store_partial_app (v : Nat) : StateM Nat Unit := do
+  let s ← get
+  let x ← if 0 < s then pure (s + v) else pure v
+  storeAt v x
+
+example : ⦃ fun _ => True ⦄ store_partial_app v ⦃ fun _ s => v + v < s ⦄ := by
+  vcgen +jp [store_partial_app, storeAt] with finish
+
+/--
+trace: case vc1
+v s x✝¹ x✝ : Nat
+h✝ : x✝ = s ∧ (0 < s ∧ x✝¹ = s + v ∨ ¬0 < s ∧ x✝¹ = v)
+⊢ v + v < v + x✝¹ + 1
+---
+warning: declaration uses `sorry`
+-/
+#guard_msgs in
+example : ⦃ fun _ => True ⦄ store_partial_app v ⦃ fun _ s => v + v < s ⦄ := by
+  vcgen +jp [store_partial_app, storeAt]
+  trace_state
+  all_goals sorry
+
+-- A join point without parameters.
+example (b : Bool) :
+    ⦃ fun _ => True ⦄
+    (have __vcgen_jp := storeAt 1 2
+     if b then (do set 1; __vcgen_jp) else (do set 2; __vcgen_jp) : StateM Nat Unit)
+    ⦃ fun _ s => s = 4 ⦄ := by
+  vcgen +jp [storeAt] with finish
+
+-- `Cont` is not syntactically a function type, so `__vcgen_jp` is an ordinary `have`.
+def Cont := Nat → StateM Nat Unit
+
+example (b : Bool) :
+    ⦃ fun _ => True ⦄
+    (have __vcgen_jp : Cont := fun x => storeAt 1 x
+     if b then (show Nat → StateM Nat Unit from __vcgen_jp) 1
+     else (show Nat → StateM Nat Unit from __vcgen_jp) 2 : StateM Nat Unit)
+    ⦃ fun _ s => s < 5 ⦄ := by
+  vcgen +jp [storeAt] with finish

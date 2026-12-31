@@ -51,6 +51,7 @@ Authors: Leonardo de Moura, Sebastian Ullrich
 #include "runtime/thread.h"
 #include "runtime/allocprof.h"
 #include "runtime/option_ref.h"
+#include "runtime/uv/event_loop.h"
 
 #ifdef _MSC_VER
 #define S_ISDIR(mode) ((mode & _S_IFDIR) != 0)
@@ -161,6 +162,16 @@ extern "C" LEAN_EXPORT obj_res lean_get_set_stderr(obj_arg h) {
     object * r = x.steal();
     x = object_ref(h);
     return r;
+}
+
+/* Sets the stdin and stdout streams that threads start with. Threads read these when they first use
+   their own stdin or stdout stream, so this must be called before other threads can do so. */
+extern "C" LEAN_EXPORT obj_res lean_set_default_stdin_stdout(obj_arg in, obj_arg out) {
+    mark_persistent(in);
+    mark_persistent(out);
+    g_stream_stdin  = in;
+    g_stream_stdout = out;
+    return box(0);
 }
 
 static FILE * io_get_handle(lean_object * hfile) {
@@ -380,6 +391,9 @@ extern "C" LEAN_EXPORT obj_res lean_decode_io_error(int errnum, b_lean_obj_arg f
 }
 
 extern "C" LEAN_EXPORT obj_res lean_decode_uv_error(int errnum, b_lean_obj_arg fname) {
+    if (errnum == LEAN_UV_ESTOPPED) {
+        return lean_mk_io_error_other_error(-errnum, mk_string("operation canceled, the program is finishing"));
+    }
     /* On Unix libuv error codes are negated `errno` values, so this approximately reconstructs
        the value C library calls would report. */
     return decode_uv_error_impl(errnum, -errnum, fname);
@@ -1492,7 +1506,7 @@ extern "C" LEAN_EXPORT obj_res lean_io_current_dir() {
     if (cwd) {
         return io_result_mk_ok(mk_string(cwd));
     } else {
-        return io_result_mk_error("failed to retrieve current working directory");
+        return io_result_mk_error(decode_io_error(errno, nullptr));
     }
 }
 
@@ -1524,29 +1538,39 @@ static inline atomic<object*> * mt_ref_val_addr(object * o) {
 */
 static inline bool ref_maybe_mt(b_obj_arg ref) { return lean_is_mt(ref) || lean_is_persistent(ref); }
 
-extern "C" LEAN_EXPORT obj_res lean_st_ref_get(b_obj_arg ref) {
+template<typename Project>
+static inline obj_res ref_get(b_obj_arg ref, Project project) {
     if (ref_maybe_mt(ref)) {
         atomic<object *> * val_addr = mt_ref_val_addr(ref);
         while (true) {
-            /*
-              We cannot simply read `val` from the ref and `inc` it like in the `else` branch since someone else could
-              write to the ref in between and remove the last owning reference to the object. Instead, we must take
-              ownership of the RC token in the ref via `exchange`, duplicate it, then put one RC token back. */
+            // Retain the result while the ref's ownership token keeps the whole value alive.
+            // A concurrent writer could release the last reference as soon as we put it back.
             object * val = val_addr->exchange(nullptr);
             if (val != nullptr) {
-                inc(val);
+                object * result = project(val);
+                inc(result);
                 object * tmp = val_addr->exchange(val);
                 lean_assert(tmp == nullptr);
                 (void)tmp;
-                return val;
+                return result;
             }
         }
     } else {
         object * val = lean_to_ref(ref)->m_value;
-        lean_assert(val != nullptr);
-        inc(val);
-        return val;
+        if (val == nullptr)
+            lean_internal_panic("null reference read");
+        object * result = project(val);
+        inc(result);
+        return result;
     }
+}
+
+extern "C" LEAN_EXPORT obj_res lean_st_ref_get(b_obj_arg ref) {
+    return ref_get(ref, [](object * val) { return val; });
+}
+
+extern "C" LEAN_EXPORT obj_res lean_st_ref_get_field(b_obj_arg ref, uint32_t idx) {
+    return ref_get(ref, [idx](object * val) { return lean_ctor_get(val, idx); });
 }
 
 extern "C" LEAN_EXPORT obj_res lean_st_ref_take(b_obj_arg ref) {
@@ -1559,7 +1583,8 @@ extern "C" LEAN_EXPORT obj_res lean_st_ref_take(b_obj_arg ref) {
         }
     } else {
         object * val = lean_to_ref(ref)->m_value;
-        lean_assert(val != nullptr);
+        if (val == nullptr)
+            lean_internal_panic("null reference read");
         lean_to_ref(ref)->m_value = nullptr;
         return val;
     }
@@ -1669,7 +1694,14 @@ extern "C" LEAN_EXPORT obj_res lean_io_wait_any(b_obj_arg task_list) {
     return v;
 }
 
-extern "C" LEAN_EXPORT obj_res lean_io_exit(uint8_t code) {
+void exit_without_finalization(int code) {
+    fflush(stdout);
+    fflush(stderr);
+    std::_Exit(code);
+}
+
+extern "C" LEAN_EXPORT obj_res lean_io_exit(uint8_t code, uint32_t grace_period_ms) {
+    if (!lean_uv_stop_for_exit(grace_period_ms)) exit_without_finalization(code);
     exit(code);
 }
 
@@ -1683,6 +1715,11 @@ extern "C" LEAN_EXPORT obj_res lean_runtime_mark_multi_threaded(obj_arg a) {
 }
 
 extern "C" LEAN_EXPORT obj_res lean_runtime_mark_persistent(obj_arg a) {
+    lean_mark_persistent_shared(a);
+    return a;
+}
+
+extern "C" LEAN_EXPORT obj_res lean_runtime_mark_persistent_unshared(obj_arg a) {
     lean_mark_persistent(a);
     return a;
 }
@@ -1767,9 +1804,6 @@ extern "C" LEAN_EXPORT obj_res lean_runtime_deep_copy(b_obj_arg o) {
                 memcpy(lean_to_string(new_o)->m_data, lean_to_string(src)->m_data, sz);
                 break;
             }
-            case LeanMPZ:
-                new_o = alloc_mpz(mpz_value(src));
-                break;
             case LeanClosure: {
                 unsigned num_fixed = lean_closure_num_fixed(src);
                 // the code pointer `m_fun` is shared with the input; only captured values are copied
@@ -1851,6 +1885,13 @@ extern "C" LEAN_EXPORT obj_res lean_runtime_forget(obj_arg o) {
 #if __has_feature(address_sanitizer)
     __lsan_ignore_object(o);
 #endif
+#endif
+    return box(0);
+}
+
+extern "C" LEAN_EXPORT obj_res lean_runtime_release_free_memory() {
+#ifdef LEAN_MIMALLOC
+    mi_collect(true);
 #endif
     return box(0);
 }
