@@ -18,6 +18,7 @@ import Lean.Runtime
 import Lean.Compiler.LCNF.Internalize
 import Lean.Compiler.InitAttr
 import Lean.Compiler.ComputedGotoAttr
+import Lean.Compiler.IR.CompilerM
 import Init.Omega
 import Init.While
 import Lean.Compiler.LCNF.PrettyPrinter
@@ -460,6 +461,19 @@ where
 def toOnceTokenName (cppBaseName : String) : String :=
   s!"{cppBaseName}_once"
 
+/--
+Whether `sig` is a constant that depends on `sorry` and must therefore be initialized on first use:
+evaluating it in the module initializer would abort programs that never use it.
+
+Importing modules read such a constant through its once cell as well, so this must give the same
+answer there. Constants with an `[init]` declaration are set by it, and `[export]`ed ones may be read
+by foreign code that does not know about the cell.
+-/
+def isLazySorryConst (sig : Signature .impure) : EmitM Bool := do
+  let env ← getEnv
+  return sig.params.isEmpty && (IR.getSorryDep env sig.name).isSome &&
+    !isClosedTermName env sig.name && !hasInitAttr env sig.name && !isExport env sig.name
+
 @[inline]
 def paramsWithoutVoid (ps : Array (Param .impure)) :=
   ps.filter (!·.type.isVoid)
@@ -513,8 +527,19 @@ where
     if let some layout ← getResultLayout? sig.name then
       emitResultType layout
       emitFnDeclAux sig cppBaseName isExternal (resultTypeName layout.numObjs)
+    else if (← isLazySorryConst sig) then
+      emitFnDeclLazy sig cppBaseName isExternal
     else
       emitFnDeclAux sig cppBaseName isExternal
+
+  emitFnDeclLazy (sig : Signature .impure) (cppBaseName : String) (isExternal : Bool) :
+      EmitM Unit := do
+    let linkage := if isExternal then "extern" else "LEAN_EXPORT"
+    let cellInit := if isExternal then "" else " = LEAN_ONCE_CELL_INITIALIZER"
+    let ty := sig.type.toCType
+    emitLn s!"{linkage} lean_once_cell_t {toOnceTokenName cppBaseName}{cellInit};"
+    emitLn s!"{linkage} {ty} {cppBaseName};"
+    emitLn s!"{linkage} {ty} {← toCInitName sig.name}(void);"
 
   emitFnDeclAux (sig : Signature .impure) (cppBaseName : String) (isExternal : Bool)
       (resultType := sig.type.toCType) :
@@ -662,11 +687,12 @@ where
     withEmitAssignment do
       emitCApp2 decl.type.sprojOpName fvarId (offsetExpression n offset)
 
-  emitLeanFunReference (ty : Expr) (f : Name) : EmitM Unit := do
+  emitLeanFunReference (ty : Expr) (sig : Signature .impure) : EmitM Unit := do
     let env ← getEnv
+    let f := sig.name
     if isSimpleGroundDecl env f then
       emit s!"((lean_object*)({← toCName f}))"
-    else if isClosedTermName env f then
+    else if isClosedTermName env f || (← isLazySorryConst sig) then
       let cname ← toCName f
       let cnameRef := s!"&{cname}"
       let tokenRef := s!"&{toOnceTokenName cname}"
@@ -701,7 +727,7 @@ where
       | some (.inline _ pat) =>
         emit (expandExternPattern pat (← toStringArgs args))
       | some .opaque | none =>
-        emitLeanFunReference decl.type fn
+        emitLeanFunReference decl.type sig
         if args.size > 0 then
           let (_, args) :=
             ps.zip args
@@ -1093,7 +1119,8 @@ def emitDecl (decl : Decl .impure) : EmitM Unit := do
       | some layout => resultTypeName layout.numObjs
       | none => decl.type.toCType
     if ps.isEmpty then
-      emit "static "; emit ty; emit " "; emitCInitName decl.name; emit "(void)"
+      let linkage := if (← isLazySorryConst decl.toSignature) then "LEAN_EXPORT " else "static "
+      emit linkage; emit ty; emit " "; emitCInitName decl.name; emit "(void)"
     else
       emit "LEAN_EXPORT "; emit ty; emit " "; emit baseName; emit "("
       let ps := paramsWithoutVoid ps
@@ -1158,7 +1185,8 @@ def emitDeclInit (decl : Decl .impure) (isBuiltin : Bool) : EmitM Unit := do
         emitLn " = lean_io_result_get_value(res);"
         emitMarkPersistent decl
       emitLn "lean_dec_ref(res);"
-    else if !(isClosedTermName env decl.name || isSimpleGroundDecl env decl.name) then
+    else if !(isClosedTermName env decl.name || isSimpleGroundDecl env decl.name ||
+        (← isLazySorryConst decl.toSignature)) then
       emitCName decl.name; emit " = "; emitCInitName decl.name; emitLn "();"
       emitMarkPersistent decl
 

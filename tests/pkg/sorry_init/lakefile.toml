@@ -1,0 +1,23 @@
+name = "sorry_init"
+defaultTargets = ["Lib", "Use", "unused", "used", "usedModule"]
+
+[[lean_lib]]
+name = "Lib"
+roots = ["Lib.Bad", "Lib.ModuleBad", "Lib.Help"]
+
+# Loads the shared library of all of `Lib` into `lean`.
+[[lean_lib]]
+name = "Use"
+precompileModules = true
+
+[[lean_exe]]
+name = "unused"
+root = "Unused"
+
+[[lean_exe]]
+name = "used"
+root = "Used"
+
+[[lean_exe]]
+name = "usedModule"
+root = "UsedModule"

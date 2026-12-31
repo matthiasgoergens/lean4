@@ -1108,6 +1108,15 @@ private:
                     e_new.m_native.m_addr = p;
                 }
             }
+            // The symbol of a constant that depends on `sorry` holds no value until native code first uses
+            // the constant (see `isLazySorryConst` in `EmitC.lean`), so we must not read it.
+            bool is_const = decl_params(e_new.m_decl).size() == 0;
+            if (e_new.m_native.m_addr && is_const && !has_init_attribute(m_env, e_new.m_mod, fn)) {
+                if (optional<name> decl_with_sorry = get_sorry_dep_at(m_env, e_new.m_mod, fn)) {
+                    throw exception(sstream() << "cannot evaluate code because '" << *decl_with_sorry
+                        << "' uses 'sorry' and/or contains errors");
+                }
+            }
         }
         // The name itself may live in a compacted region of the environment.
         if (m_caches->m_can_retain)
